@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   History,
   Shield,
@@ -9,11 +9,12 @@ import {
   FileSpreadsheet,
   UserCheck,
   AlertTriangle,
+  Calendar,
 } from 'lucide-react';
 import type { ActionAuditLog } from '../shared/types';
 import { BackButton } from '../shared/ui/BackButton';
-
 import { useApp } from '../app/context/AppContext';
+import { DatePeriodFilter, filterByPeriod, PeriodFilterMode } from '../shared/ui/DatePeriodFilter';
 
 interface SecurityLogsPageProps {
   logs?: ActionAuditLog[];
@@ -25,98 +26,198 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
   const logs = propLogs || appContext.logs;
 
   const [filterAction, setFilterAction] = useState('ALL');
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilterMode>('ALL');
+  const [startDate, setStartDate] = useState('2026-10-01');
+  const [endDate, setEndDate] = useState('2026-10-27');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredLogs = logs.filter((l) => {
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      l.user_name.toLowerCase().includes(q) ||
-      (l.details && l.details.toLowerCase().includes(q)) ||
-      (l.query_term && l.query_term.toLowerCase().includes(q));
+  const filteredLogs = useMemo(() => {
+    return logs.filter((l) => {
+      // 1. Text Search
+      const q = searchQuery.toLowerCase().trim();
+      const matchesSearch =
+        !q ||
+        l.user_name.toLowerCase().includes(q) ||
+        (l.details && l.details.toLowerCase().includes(q)) ||
+        (l.query_term && l.query_term.toLowerCase().includes(q)) ||
+        (l.location && l.location.toLowerCase().includes(q)) ||
+        (l.target_id && l.target_id.toLowerCase().includes(q));
 
-    const matchesAction = filterAction === 'ALL' || l.action_type === filterAction;
-    return matchesSearch && matchesAction;
-  });
+      // 2. Action Type
+      const matchesAction = filterAction === 'ALL' || l.action_type === filterAction;
+
+      // 3. Date / Period Filter
+      const matchesPeriod = filterByPeriod(l.created_at, periodFilter, startDate, endDate);
+
+      return matchesSearch && matchesAction && matchesPeriod;
+    });
+  }, [logs, searchQuery, filterAction, periodFilter, startDate, endDate]);
 
   const getActionBadge = (action: string) => {
-    switch (action) {
-      case 'SCAN_DIVERGENCE':
-        return <span className="badge badge-danger"><AlertTriangle size={12} /> Divergência Bipagem</span>;
-      case 'SCAN_OUT':
-        return <span className="badge badge-success"><Barcode size={12} /> Bipagem Saída</span>;
-      case 'RELOCATE':
-        return <span className="badge badge-info"><ArrowRightLeft size={12} /> Realocação</span>;
-      case 'SEARCH':
-        return <span className="badge badge-warning"><Search size={12} /> Consulta Saldo</span>;
-      case 'INVOICE_IMPORT':
-        return <span className="badge" style={{ background: '#8B5CF6', color: '#fff' }}><FileSpreadsheet size={12} /> Importação CN</span>;
-      case 'LOGIN':
-      default:
-        return <span className="badge badge-secondary"><UserCheck size={12} /> Sessão</span>;
-    }
+    const isDivergence = action === 'SCAN_DIVERGENCE';
+
+    const getIconAndLabel = () => {
+      switch (action) {
+        case 'SCAN_DIVERGENCE':
+          return { icon: <AlertTriangle size={12} color="#DC2626" />, label: 'Divergência Bipagem' };
+        case 'SCAN_OUT':
+          return { icon: <Barcode size={12} color="var(--text-secondary)" />, label: 'Bipagem Saída' };
+        case 'RELOCATE':
+          return { icon: <ArrowRightLeft size={12} color="var(--text-secondary)" />, label: 'Realocação' };
+        case 'SEARCH':
+          return { icon: <Search size={12} color="var(--text-secondary)" />, label: 'Consulta Saldo' };
+        case 'INVOICE_IMPORT':
+          return { icon: <FileSpreadsheet size={12} color="var(--text-secondary)" />, label: 'Importação CN' };
+        case 'CREATE_PRODUCT':
+          return { icon: <Shield size={12} color="var(--text-secondary)" />, label: 'Cadastro SKU' };
+        case 'LOGIN':
+        default:
+          return { icon: <UserCheck size={12} color="var(--text-secondary)" />, label: 'Sessão & Acesso' };
+      }
+    };
+
+    const { icon, label } = getIconAndLabel();
+
+    return (
+      <span
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          fontSize: '11.5px',
+          fontWeight: 500,
+          padding: '3px 8px',
+          borderRadius: '6px',
+          background: isDivergence ? 'rgba(239, 68, 68, 0.07)' : 'var(--bg-surface-hover)',
+          color: isDivergence ? '#B91C1C' : 'var(--text-primary)',
+          border: isDivergence ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid var(--border-light)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {icon}
+        <span>{label}</span>
+      </span>
+    );
+  };
+
+  const hasActiveFilters = filterAction !== 'ALL' || periodFilter !== 'ALL' || searchQuery.trim().length > 0;
+
+  const handleResetFilters = () => {
+    setFilterAction('ALL');
+    setPeriodFilter('ALL');
+    setSearchQuery('');
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Header */}
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
-          <h1 style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.5px' }}>
-            Logs de Auditoria & Segurança Operacional
-          </h1>
-          <span className="badge badge-info">
-            Rastreabilidade 100%
-          </span>
-        </div>
-        <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px' }}>
-          Registro imutável de todas as ações de colaboradores: quem bipou, quem consultou saldos e quem movimentou caixas.
-        </p>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        {onGoBack && <BackButton onClick={onGoBack} />}
+        <h1 style={{ fontSize: '20px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.025em', margin: 0 }}>
+          Auditoria
+        </h1>
       </div>
 
       {/* Filters Bar */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          background: 'var(--bg-card)',
+          padding: '12px 16px',
+          borderRadius: 'var(--radius-lg)',
+          border: '1px solid var(--border-light)',
+        }}
+      >
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {/* Action Type Filter */}
           <select
             value={filterAction}
             onChange={(e) => setFilterAction(e.target.value)}
             style={{
-              padding: '8px 12px',
-              borderRadius: 'var(--radius-md)',
+              height: '34px',
+              padding: '0 12px',
+              borderRadius: 'var(--radius-pill)',
               border: '1px solid var(--border-light)',
               background: 'var(--bg-surface)',
               color: 'var(--text-primary)',
-              fontSize: '12.5px',
+              fontSize: '12px',
               fontWeight: 600,
+              cursor: 'pointer',
+              outline: 'none',
             }}
           >
             <option value="ALL">Todas as Ações</option>
-            <option value="SCAN_DIVERGENCE">Divergências de Bipagem (SCAN_DIVERGENCE)</option>
-            <option value="SCAN_OUT">Bipagem de Saída (SCAN_OUT)</option>
-            <option value="RELOCATE">Realocação de Carga (RELOCATE)</option>
-            <option value="SEARCH">Consultas de Estoque (SEARCH)</option>
-            <option value="INVOICE_IMPORT">Importação de Invoice (INVOICE_IMPORT)</option>
+            <option value="SCAN_DIVERGENCE">Divergências de Bipagem</option>
+            <option value="SCAN_OUT">Bipagem de Saída</option>
+            <option value="RELOCATE">Realocação de Carga</option>
+            <option value="SEARCH">Consultas de Estoque</option>
+            <option value="INVOICE_IMPORT">Importação de Invoice</option>
+            <option value="CREATE_PRODUCT">Cadastro de Produtos</option>
+            <option value="LOGIN">Sessão & Acesso</option>
           </select>
+
+          {/* Date / Period Filter */}
+          <DatePeriodFilter
+            period={periodFilter}
+            onPeriodChange={setPeriodFilter}
+            startDate={startDate}
+            onStartDateChange={setStartDate}
+            endDate={endDate}
+            onEndDateChange={setEndDate}
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-muted)',
+                fontSize: '11.5px',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                padding: '0 4px',
+              }}
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
 
-        <div style={{ position: 'relative', width: '280px' }}>
-          <input
-            type="text"
-            placeholder="Filtrar por operador, termo ou detalhe..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '8px 12px 8px 34px',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-light)',
-              background: 'var(--bg-input)',
-              color: 'var(--text-primary)',
-              fontSize: '12.5px',
-            }}
-          />
-          <Search size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '11px', top: '10px' }} />
+        {/* Count & Search Box */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>
+            {filteredLogs.length} {filteredLogs.length === 1 ? 'registro' : 'registros'}
+          </span>
+          <div style={{ position: 'relative', width: '280px' }}>
+            <input
+              type="text"
+              placeholder="Filtrar por operador, termo ou detalhe..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%',
+                height: '34px',
+                padding: '0 12px 0 34px',
+                borderRadius: 'var(--radius-pill)',
+                border: '1px solid var(--border-light)',
+                background: 'var(--bg-input)',
+                color: 'var(--text-primary)',
+                fontSize: '12px',
+                outline: 'none',
+              }}
+            />
+            <Search
+              size={14}
+              color="var(--text-muted)"
+              style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+            />
+          </div>
         </div>
       </div>
 
@@ -133,35 +234,56 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
             </tr>
           </thead>
           <tbody>
-            {filteredLogs.map((log) => (
-              <tr key={log.id}>
-                <td>
-                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-                    {log.created_at}
-                  </span>
-                </td>
-
-                <td>
-                  <span style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
-                    {log.user_name}
-                  </span>
-                </td>
-
-                <td>{getActionBadge(log.action_type)}</td>
-
-                <td>
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-                    {log.location || log.target_id || '—'}
-                  </span>
-                </td>
-
-                <td>
-                  <span style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>
-                    {log.details || (log.query_term ? `Termo pesquisado: "${log.query_term}"` : '—')}
-                  </span>
+            {filteredLogs.length === 0 ? (
+              <tr>
+                <td colSpan={5} style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
+                  <History size={32} style={{ margin: '0 auto 8px', opacity: 0.4, display: 'block' }} />
+                  <p style={{ margin: 0, fontSize: '13px', fontWeight: 500 }}>
+                    Nenhum log de auditoria encontrado para os filtros selecionados.
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="btn btn-secondary"
+                      style={{ marginTop: '12px', fontSize: '12px', padding: '6px 14px' }}
+                    >
+                      Limpar Filtros
+                    </button>
+                  )}
                 </td>
               </tr>
-            ))}
+            ) : (
+              filteredLogs.map((log) => (
+                <tr key={log.id}>
+                  <td>
+                    <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+                      {log.created_at}
+                    </span>
+                  </td>
+
+                  <td>
+                    <span style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
+                      {log.user_name}
+                    </span>
+                  </td>
+
+                  <td>{getActionBadge(log.action_type)}</td>
+
+                  <td>
+                    <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+                      {log.location || log.target_id || '—'}
+                    </span>
+                  </td>
+
+                  <td>
+                    <span style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>
+                      {log.details || (log.query_term ? `Termo pesquisado: "${log.query_term}"` : '—')}
+                    </span>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

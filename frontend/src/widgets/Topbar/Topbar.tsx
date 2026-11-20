@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Search,
   Bell,
@@ -47,15 +47,33 @@ export const Topbar: React.FC<TopbarProps> = ({
     navigate('/login');
   };
 
-  const currentTab = propTab || ROUTE_TAB_MAP[location.pathname] || 'dashboard';
+  const currentTab =
+    propTab ||
+    ROUTE_TAB_MAP[location.pathname] ||
+    (location.pathname.startsWith('/invoices') ? 'invoices' : undefined) ||
+    (location.pathname.startsWith('/produtos') ? 'products' : undefined) ||
+    'dashboard';
   const currentUser: User = propUser || authUser || {
     id: 'user-admin',
-    name: 'David HelenBox (Admin)',
-    email: 'admin@helencolor.com.br',
+    name: 'David Junior',
+    email: 'oficialactos@gmail.com',
     role: 'ADMIN',
     active: true,
-    avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
   };
+
+  // Carregar dados de perfil corporativo caso salvos
+  const corporateProfile = useMemo(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_corporate_settings');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return null;
+  }, []);
+
+  const displayName = corporateProfile?.responsibleName || currentUser.name;
+  const avatarUrl = corporateProfile?.avatarUrl || currentUser.avatar_url;
 
   const handleGoToSettings = () => {
     if (onNavigateToSettings) {
@@ -72,14 +90,14 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   const tabTitles: Record<NavTab, string> = {
     dashboard: 'VISÃO GERAL',
-    movements: 'ENTRADAS & SAÍDAS',
+    movements: 'MOVIMENTAÇÕES',
     products: 'PRODUTOS',
-    invoices: 'INVOICES CN',
+    invoices: 'INVOICES',
     warehouse: 'MAPA DO GALPÃO',
     relocate: 'REALOCAR CARGA',
     picking: 'BIPAGEM / PICKING',
     orders: 'PEDIDOS',
-    permissions: 'PERMISSÕES',
+    permissions: 'MEU TIME',
     logs: 'AUDITORIA',
     settings: 'CONFIGURAÇÕES',
   };
@@ -149,7 +167,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     <header className="topbar">
       {/* Left: Breadcrumb matching reference system "SISTEMA / VISÃO GERAL" */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '160px' }}>
-        <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.8px', textTransform: 'uppercase' }}>
+        <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted)', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
           SISTEMA
         </span>
         <span style={{ fontSize: '11px', color: 'var(--border-hover)', opacity: 0.7 }}>/</span>
@@ -157,17 +175,30 @@ export const Topbar: React.FC<TopbarProps> = ({
           <>
             <span
               onClick={() => navigate('/produtos')}
-              style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', letterSpacing: '0.6px', textTransform: 'uppercase', cursor: 'pointer' }}
+              style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-secondary)', letterSpacing: '0.4px', textTransform: 'uppercase', cursor: 'pointer' }}
             >
               PRODUTOS
             </span>
             <span style={{ fontSize: '11px', color: 'var(--border-hover)', opacity: 0.7 }}>/</span>
-            <span style={{ fontSize: '11.5px', fontWeight: 800, color: 'var(--helen-red)', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.4px', textTransform: 'uppercase' }}>
               NOVO PRODUTO
             </span>
           </>
+        ) : location.pathname.startsWith('/invoices-cn/') || location.pathname.startsWith('/invoices/') ? (
+          <>
+            <span
+              onClick={() => navigate('/invoices-cn')}
+              style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-secondary)', letterSpacing: '0.4px', textTransform: 'uppercase', cursor: 'pointer' }}
+            >
+              INVOICES
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--border-hover)', opacity: 0.7 }}>/</span>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.4px', textTransform: 'uppercase' }}>
+              PLANILHA DO CONTAINER
+            </span>
+          </>
         ) : (
-          <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.4px', textTransform: 'uppercase' }}>
             {tabTitles[currentTab] || 'VISÃO GERAL'}
           </span>
         )}
@@ -191,7 +222,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             padding: '0 12px',
             height: '32px',
             transition: 'all var(--transition-fast)',
-            boxShadow: isDropdownOpen ? '0 0 0 2px var(--helen-red-subtle)' : 'none',
+            boxShadow: 'none',
           }}
         >
           <Search size={13} color="var(--text-muted)" style={{ flexShrink: 0 }} />
@@ -422,19 +453,48 @@ export const Topbar: React.FC<TopbarProps> = ({
           }}
           title="Configurações da Conta"
         >
-          <img
-            src={currentUser.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'}
-            alt={currentUser.name}
-            style={{
-              width: '26px',
-              height: '26px',
-              borderRadius: '50%',
-              objectFit: 'cover',
-            }}
-          />
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={displayName}
+              style={{
+                width: '26px',
+                height: '26px',
+                borderRadius: '50%',
+                objectFit: 'cover',
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: '26px',
+                height: '26px',
+                borderRadius: '50%',
+                background: 'radial-gradient(circle at 40% 40%, #2b3d42 0%, #172428 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                border: '1px solid #3a4f55',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '8px',
+                  fontWeight: 800,
+                  letterSpacing: '0.5px',
+                  background: 'linear-gradient(180deg, #f5d485 0%, #c49942 100%)',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }}
+              >
+                AC
+              </span>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
             <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.1 }}>
-              {currentUser.name.split(' ')[0]}
+              {displayName.split(' ')[0]}
             </span>
             <span style={{ fontSize: '9px', color: 'var(--helen-red)', fontWeight: 700, letterSpacing: '0.3px', lineHeight: 1.1 }}>
               {currentUser.role}

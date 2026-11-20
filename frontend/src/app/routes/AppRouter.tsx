@@ -7,6 +7,7 @@ import { AppLayout } from '../../widgets/Layout/AppLayout';
 // Auth Pages
 import { LoginPage } from '../../pages/LoginPage';
 import { ForgotPasswordPage } from '../../pages/ForgotPasswordPage';
+import { InviteRegisterPage } from '../../pages/InviteRegisterPage';
 
 // System Pages (matching each section from reference)
 import { DashboardPage } from '../../pages/DashboardPage';
@@ -45,6 +46,10 @@ export const AppRouter: React.FC = () => {
       <Route path="/esqueci-senha" element={<Navigate to="/recuperar-senha" replace />} />
       <Route path="/forgot-password" element={<Navigate to="/recuperar-senha" replace />} />
 
+      {/* Convite & Cadastro de Colaborador */}
+      <Route path="/convite" element={<InviteRegisterPage />} />
+      <Route path="/invite" element={<Navigate to="/convite" replace />} />
+
       {/* Protected HelenBox WMS Routes wrapped in AppLayout */}
       <Route
         element={
@@ -70,9 +75,11 @@ export const AppRouter: React.FC = () => {
         <Route path="/produtos/cadastrar" element={<Navigate to="/produtos/novo" replace />} />
         <Route path="/products" element={<Navigate to="/produtos" replace />} />
 
-        {/* 4. Invoices CN */}
+        {/* 4. Invoices */}
         <Route path="/invoices-cn" element={<InvoicesPage />} />
+        <Route path="/invoices-cn/:invoiceId" element={<InvoicesPage />} />
         <Route path="/invoices" element={<Navigate to="/invoices-cn" replace />} />
+        <Route path="/invoices/:invoiceId" element={<InvoicesPage />} />
 
         {/* 5. Mapa do Galpão */}
         <Route path="/mapa-galpao" element={<WarehouseMapPage />} />

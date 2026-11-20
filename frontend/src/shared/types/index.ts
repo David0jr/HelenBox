@@ -9,6 +9,7 @@ export interface User {
   role: UserRole;
   active: boolean;
   avatar_url?: string;
+  email_verified?: boolean;
   created_at?: string;
 }
 
@@ -18,6 +19,26 @@ export interface Warehouse {
   name: string; // e.g. "Galpão Principal - Matriz", "Galpão 2 - Filial"
   address: string;
   active: boolean;
+  created_at?: string;
+}
+
+export interface StorageAisle {
+  id: string;
+  warehouse_code: string; // e.g. "DEP1"
+  code: string; // e.g. "A", "B", "R01"
+  name: string; // e.g. "Rua A", "Rua E"
+  description?: string;
+  created_at?: string;
+}
+
+export interface StorageShelf {
+  id: string;
+  warehouse_code: string; // e.g. "DEP1"
+  aisle_code: string; // e.g. "A", "B", "E"
+  code: string; // e.g. "01", "02", "P-01"
+  name?: string; // e.g. "Armário 01", "Prateleira 01"
+  levels?: string[]; // e.g. ["N1", "N2", "N3"]
+  description?: string;
   created_at?: string;
 }
 
@@ -160,7 +181,15 @@ export interface SupplierInvoice {
   origin_agent?: string;
   gross_weight_kg?: number;
   volume_cbm?: number;
+  own_boxes?: number;
   mixed_boxes?: number;
+  total_merchandise_cny?: number;
+  agent_fee_rate?: number;
+  agent_commission_cny?: number;
+  freight_cny?: number;
+  freight_note?: string;
+  grand_total_cny?: number;
+  observations?: string[];
   status: InvoiceStatus;
   total_items: number;
   total_boxes: number;
@@ -172,20 +201,24 @@ export interface SupplierInvoice {
 export interface InvoiceItem {
   id: string;
   invoice_id: string;
+  line_number?: number;
   supplier_code: string;
-  raw_name_cn: string;
+  raw_name_cn?: string;
   translated_name_pt: string;
   description_pt?: string;
   packaging_info?: string;
   unit_label?: string;
   qty_original?: number;
   quantity_pcs: number;
+  unit_price_cny?: number;
+  total_price_cny?: number;
   master_boxes?: number;
   units_per_box?: number;
   is_mixed_box?: boolean;
   box_numbers?: string;
   image_url?: string;
   matched_variant_id?: string;
+  stock_fed?: boolean;
   physical_checked_qty: number;
 }
 
@@ -295,6 +328,7 @@ export interface TeamMember {
   role: UserRole;
   avatar_url?: string;
   active: boolean;
+  email_verified?: boolean;
   last_login?: string;
   permissions: Record<string, ModulePermissions>;
 }

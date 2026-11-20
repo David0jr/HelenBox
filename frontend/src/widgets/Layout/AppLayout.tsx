@@ -4,6 +4,7 @@ import { Sidebar } from '../Sidebar/Sidebar';
 import { Topbar } from '../Topbar/Topbar';
 import { QuickRelocateModal } from '../../features/relocate-stock/QuickRelocateModal';
 import { BarcodeThermalLabelModal } from '../../shared/ui/BarcodeThermalLabelModal';
+import { ProductDetailModal } from '../../shared/ui/ProductDetailModal';
 import { useApp } from '../../app/context/AppContext';
 
 export const AppLayout: React.FC = () => {
@@ -13,11 +14,17 @@ export const AppLayout: React.FC = () => {
     toggleTheme,
     products,
     relocateTarget,
+    openRelocateModal,
     closeRelocateModal,
     handleRelocateSuccess,
     labelModalTarget,
     closeLabelModal,
     openLabelModal,
+    detailModalTarget,
+    openDetailModal,
+    closeDetailModal,
+    deleteProduct,
+    deleteProductVariant,
   } = useApp();
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
@@ -47,7 +54,7 @@ export const AppLayout: React.FC = () => {
         <Topbar
           products={products}
           onSelectProduct={(product, variant) => {
-            openLabelModal(product, variant);
+            openDetailModal(product, variant);
           }}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -59,6 +66,23 @@ export const AppLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      {/* Product Details / Specifications Modal (padrão de especificações) */}
+      <ProductDetailModal
+        isOpen={detailModalTarget.isOpen}
+        onClose={closeDetailModal}
+        product={detailModalTarget.product}
+        variant={detailModalTarget.variant}
+        onOpenLabelModal={(prod, variant) => openLabelModal(prod, variant)}
+        onOpenRelocateModal={(prod, variant) => openRelocateModal(prod, variant)}
+        onDeleteProduct={(prod, variant) => {
+          if (variant && prod.variants && prod.variants.length > 1) {
+            deleteProductVariant(prod.id, variant.id);
+          } else {
+            deleteProduct(prod.id);
+          }
+        }}
+      />
 
       {/* Agile Relocate Modal (2-Click without sales lock) */}
       <QuickRelocateModal

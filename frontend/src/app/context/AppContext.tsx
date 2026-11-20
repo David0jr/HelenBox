@@ -1,12 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type {
   Product,
   ProductVariant,
   ProductUom,
   Warehouse,
+  StorageAisle,
+  StorageShelf,
   TeamMember,
   ActionAuditLog,
   Order,
+  SupplierInvoice,
+  InvoiceItem,
 } from '../../shared/types';
 import {
   INITIAL_PRODUCTS,
@@ -14,26 +18,84 @@ import {
   INITIAL_WAREHOUSES,
   INITIAL_TEAM_MEMBERS,
   INITIAL_LOGS,
+  INITIAL_INVOICES,
 } from '../../shared/mockData';
 import { useAuth } from '../../features/auth';
+
+export interface InvoiceImportProcessResult {
+  matchedCount: number;
+  totalPieces: number;
+  totalBoxes: number;
+  newItems: InvoiceItem[];
+  firstInvoiceId: string;
+}
+
+export interface InvoiceConfirmFeedResult {
+  fedCount: number;
+  fedPiecesTotal: number;
+  fedBoxesTotal: number;
+  pendingNewSkusCount: number;
+}
 
 interface AppContextValue {
   // Theme
   theme: 'light' | 'dark';
   toggleTheme: () => void;
 
-  // Warehouses
+  // Warehouses & Storage Locations CRUD
   warehouses: Warehouse[];
   currentWarehouse: Warehouse;
   setCurrentWarehouse: (warehouse: Warehouse) => void;
+  addWarehouse: (warehouse: Omit<Warehouse, 'id'> | Warehouse) => void;
+  updateWarehouse: (warehouse: Warehouse) => void;
+  deleteWarehouse: (warehouseId: string) => void;
 
-  // Products & Orders
+  storageAisles: StorageAisle[];
+  addStorageAisle: (aisle: Omit<StorageAisle, 'id'> | StorageAisle) => void;
+  updateStorageAisle: (aisle: StorageAisle) => void;
+  deleteStorageAisle: (aisleId: string) => void;
+
+  storageShelves: StorageShelf[];
+  addStorageShelf: (shelf: Omit<StorageShelf, 'id'> | StorageShelf) => void;
+  updateStorageShelf: (shelf: StorageShelf) => void;
+  deleteStorageShelf: (shelfId: string) => void;
+
+  // Products CRUD & Orders
   products: (Product & { variants: ProductVariant[] })[];
-  addProduct: (newProduct: Product & { variants: ProductVariant[] }) => void;
+  addProduct: (
+    newProduct: Product & { variants: ProductVariant[] },
+    options?: { fromPendingInvoice?: boolean }
+  ) => void;
+  updateProduct: (updatedProduct: Product & { variants: ProductVariant[] }) => void;
+  deleteProduct: (productId: string) => void;
+  deleteProductVariant: (productId: string, variantId: string) => void;
+  relocateProductVariant: (
+    variantId: string,
+    target: { warehouse_code: string; aisle: string; shelf: string; level?: string }
+  ) => void;
   orders: Order[];
   setOrders: React.Dispatch<React.SetStateAction<Order[]>>;
   activePickingOrderId: string | null;
   setActivePickingOrderId: React.Dispatch<React.SetStateAction<string | null>>;
+
+  // Invoices CRUD & Conferência / Confirmação
+  invoices: SupplierInvoice[];
+  setInvoices: React.Dispatch<React.SetStateAction<SupplierInvoice[]>>;
+  findProductBySku: (
+    sku: string
+  ) => { product: Product & { variants: ProductVariant[] }; variant: ProductVariant } | null;
+  processImportedInvoices: (imported: SupplierInvoice[]) => InvoiceImportProcessResult;
+  toggleCheckInvoiceItem: (invoiceId: string, itemId: string, customCheckedQty?: number) => void;
+  checkAllInvoiceItems: (invoiceId: string, checked: boolean) => void;
+  feedProductStockFromInvoiceItem: (invoiceId: string, itemId: string) => void;
+  confirmAndFeedInvoiceToSystem: (invoiceId: string) => InvoiceConfirmFeedResult;
+  updateInvoiceHeader: (invoiceId: string, updates: Partial<SupplierInvoice>) => void;
+  deleteInvoice: (invoiceId: string) => void;
+  addInvoiceItem: (invoiceId: string, newItem: Omit<InvoiceItem, 'id' | 'invoice_id'>) => void;
+  updateInvoiceItem: (invoiceId: string, itemId: string, updates: Partial<InvoiceItem>) => void;
+  deleteInvoiceItem: (invoiceId: string, itemId: string) => void;
+  pendingInvoiceItems: InvoiceItem[];
+  setPendingInvoiceItems: React.Dispatch<React.SetStateAction<InvoiceItem[]>>;
 
   // Team & Logs
   teamMembers: TeamMember[];
@@ -45,6 +107,7 @@ interface AppContextValue {
   handleRelocateSuccess: (newLocation: string, qty: number, productName?: string) => void;
   handleUpdateMember: (updated: TeamMember) => void;
   handleAddMember: (newMember: TeamMember) => void;
+  handleDeleteMember: (memberId: string) => void;
 
   // Modals
   relocateTarget: {
@@ -63,9 +126,91 @@ interface AppContextValue {
   };
   openLabelModal: (product: Product & { variants?: ProductVariant[] }, variant?: ProductVariant, uom?: ProductUom) => void;
   closeLabelModal: () => void;
+
+  detailModalTarget: {
+    isOpen: boolean;
+    product: (Product & { variants: ProductVariant[] }) | null;
+    variant?: ProductVariant;
+  };
+  openDetailModal: (product: Product & { variants?: ProductVariant[] }, variant?: ProductVariant) => void;
+  closeDetailModal: () => void;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+function matchSkuInProducts(
+  productsList: (Product & { variants: ProductVariant[] })[],
+  rawSku: string
+): { product: Product & { variants: ProductVariant[] }; variant: ProductVariant } | null {
+  const target = rawSku.trim().toUpperCase();
+  if (!target) return null;
+
+  for (const prod of productsList) {
+    for (const v of prod.variants) {
+      if (v.variant_sku.trim().toUpperCase() === target) {
+        return { product: prod, variant: v };
+      }
+    }
+    if (
+      prod.sku_helenbox.trim().toUpperCase() === target ||
+      prod.supplier_code.trim().toUpperCase() === target
+    ) {
+      return { product: prod, variant: prod.variants[0] };
+    }
+  }
+  return null;
+}
+
+function recalculateInvoiceTotals(inv: SupplierInvoice): SupplierInvoice {
+  const totalItems = inv.items.length;
+  const totalPieces = inv.items.reduce((acc, it) => acc + (it.quantity_pcs || 0), 0);
+  const ownBoxes = inv.items.reduce((acc, it) => acc + (it.master_boxes || 0), 0);
+  const hasMixed = inv.items.some((it) => it.is_mixed_box);
+  const mixedBoxes = inv.mixed_boxes !== undefined ? inv.mixed_boxes : hasMixed ? 1 : 0;
+  const totalBoxes = ownBoxes + mixedBoxes;
+
+  const allFed = totalItems > 0 && inv.items.every((it) => it.stock_fed);
+
+  return {
+    ...inv,
+    total_items: totalItems,
+    total_pieces: totalPieces,
+    own_boxes: ownBoxes,
+    mixed_boxes: mixedBoxes,
+    total_boxes: totalBoxes,
+    status: allFed ? 'RECONCILED' : inv.status === 'RECONCILED' ? 'PENDING' : inv.status,
+  };
+}
+
+const DEFAULT_AISLES: StorageAisle[] = [
+  { id: 'aisle-dep1-a', warehouse_code: 'DEP1', code: 'A', name: 'Rua A', description: 'Esmaltes & Cuidados' },
+  { id: 'aisle-dep1-b', warehouse_code: 'DEP1', code: 'B', name: 'Rua B', description: 'Esmaltes em Gel & Coleções' },
+  { id: 'aisle-dep1-c', warehouse_code: 'DEP1', code: 'C', name: 'Rua C', description: 'Géis Construtores & Líquidos' },
+  { id: 'aisle-dep1-d', warehouse_code: 'DEP1', code: 'D', name: 'Rua D', description: 'Pincéis, Lixas & Acessórios' },
+  { id: 'aisle-dep1-e', warehouse_code: 'DEP1', code: 'E', name: 'Rua E', description: 'Acessórios & Preparadores' },
+  { id: 'aisle-dep2-a', warehouse_code: 'DEP2', code: 'A', name: 'Rua A - Expedição', description: 'Separação Rápida' },
+  { id: 'aisle-dep2-b', warehouse_code: 'DEP2', code: 'B', name: 'Rua B - Pulmão', description: 'Estoque Reserva' },
+];
+
+const DEFAULT_SHELVES: StorageShelf[] = [
+  { id: 'shelf-dep1-a-01', warehouse_code: 'DEP1', aisle_code: 'A', code: '01', name: 'Armário 01', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-a-02', warehouse_code: 'DEP1', aisle_code: 'A', code: '02', name: 'Armário 02', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-a-03', warehouse_code: 'DEP1', aisle_code: 'A', code: '03', name: 'Armário 03', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-a-04', warehouse_code: 'DEP1', aisle_code: 'A', code: '04', name: 'Armário 04', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-b-01', warehouse_code: 'DEP1', aisle_code: 'B', code: '01', name: 'Armário 01', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-b-02', warehouse_code: 'DEP1', aisle_code: 'B', code: '02', name: 'Armário 02', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-b-03', warehouse_code: 'DEP1', aisle_code: 'B', code: '03', name: 'Armário 03', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-b-04', warehouse_code: 'DEP1', aisle_code: 'B', code: '04', name: 'Armário 04', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-c-01', warehouse_code: 'DEP1', aisle_code: 'C', code: '01', name: 'Armário 01', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-c-02', warehouse_code: 'DEP1', aisle_code: 'C', code: '02', name: 'Armário 02', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-d-01', warehouse_code: 'DEP1', aisle_code: 'D', code: '01', name: 'Armário 01', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-d-02', warehouse_code: 'DEP1', aisle_code: 'D', code: '02', name: 'Armário 02', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-e-01', warehouse_code: 'DEP1', aisle_code: 'E', code: '01', name: 'Armário 01', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-e-02', warehouse_code: 'DEP1', aisle_code: 'E', code: '02', name: 'Armário 02', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep1-e-03', warehouse_code: 'DEP1', aisle_code: 'E', code: '03', name: 'Armário 03', levels: ['N1', 'N2', 'N3'] },
+  { id: 'shelf-dep2-a-01', warehouse_code: 'DEP2', aisle_code: 'A', code: '01', name: 'Armário 01', levels: ['N1', 'N2'] },
+  { id: 'shelf-dep2-b-01', warehouse_code: 'DEP2', aisle_code: 'B', code: '01', name: 'Armário 01', levels: ['N1', 'N2'] },
+];
 
 export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, updateUserProfile } = useAuth();
@@ -84,18 +229,140 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
 
-  // Warehouses
-  const [warehouses] = useState<Warehouse[]>(INITIAL_WAREHOUSES);
-  const [currentWarehouse, setCurrentWarehouse] = useState<Warehouse>(INITIAL_WAREHOUSES[0]);
+  // Warehouses state & persistence
+  const [warehouses, setWarehouses] = useState<Warehouse[]>(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_warehouses_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_WAREHOUSES;
+  });
 
-  // Data Store with persistence for custom products
+  const [currentWarehouse, setCurrentWarehouse] = useState<Warehouse>(
+    () => warehouses[0] || INITIAL_WAREHOUSES[0]
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_warehouses_v2', JSON.stringify(warehouses));
+    } catch {
+      // ignore
+    }
+  }, [warehouses]);
+
+  // Storage Aisles & Shelves state & persistence
+  const [storageAisles, setStorageAisles] = useState<StorageAisle[]>(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_storage_aisles_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AISLES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_storage_aisles_v2', JSON.stringify(storageAisles));
+    } catch {
+      // ignore
+    }
+  }, [storageAisles]);
+
+  const [storageShelves, setStorageShelves] = useState<StorageShelf[]>(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_storage_shelves_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SHELVES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_storage_shelves_v2', JSON.stringify(storageShelves));
+    } catch {
+      // ignore
+    }
+  }, [storageShelves]);
+
+  const addWarehouse = (w: Omit<Warehouse, 'id'> | Warehouse) => {
+    const id = 'id' in w && w.id ? w.id : `wh-${Date.now()}`;
+    const newWh: Warehouse = { ...w, id };
+    setWarehouses((prev) => [...prev, newWh]);
+  };
+
+  const updateWarehouse = (updated: Warehouse) => {
+    setWarehouses((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+    if (currentWarehouse.id === updated.id) {
+      setCurrentWarehouse(updated);
+    }
+  };
+
+  const deleteWarehouse = (warehouseId: string) => {
+    setWarehouses((prev) => {
+      const remaining = prev.filter((w) => w.id !== warehouseId);
+      if (currentWarehouse.id === warehouseId && remaining.length > 0) {
+        setCurrentWarehouse(remaining[0]);
+      }
+      return remaining;
+    });
+  };
+
+  const addStorageAisle = (a: Omit<StorageAisle, 'id'> | StorageAisle) => {
+    const id = 'id' in a && a.id ? a.id : `aisle-${Date.now()}`;
+    const newAisle: StorageAisle = { ...a, id };
+    setStorageAisles((prev) => [...prev, newAisle]);
+  };
+
+  const updateStorageAisle = (updated: StorageAisle) => {
+    setStorageAisles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+  };
+
+  const deleteStorageAisle = (aisleId: string) => {
+    const targetAisle = storageAisles.find((a) => a.id === aisleId);
+    setStorageAisles((prev) => prev.filter((a) => a.id !== aisleId));
+    if (targetAisle) {
+      setStorageShelves((prev) =>
+        prev.filter((s) => !(s.warehouse_code === targetAisle.warehouse_code && s.aisle_code === targetAisle.code))
+      );
+    }
+  };
+
+  const addStorageShelf = (s: Omit<StorageShelf, 'id'> | StorageShelf) => {
+    const id = 'id' in s && s.id ? s.id : `shelf-${Date.now()}`;
+    const newShelf: StorageShelf = { ...s, id };
+    setStorageShelves((prev) => [...prev, newShelf]);
+  };
+
+  const updateStorageShelf = (updated: StorageShelf) => {
+    setStorageShelves((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+  };
+
+  const deleteStorageShelf = (shelfId: string) => {
+    setStorageShelves((prev) => prev.filter((s) => s.id !== shelfId));
+  };
+
+  // Products Store with full persistence for Create, Update & Delete
   const [products, setProducts] = useState<(Product & { variants: ProductVariant[] })[]>(() => {
     try {
-      const saved = localStorage.getItem('helenbox_products_custom');
+      const saved = localStorage.getItem('helenbox_products_v4');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return [...parsed, ...INITIAL_PRODUCTS];
+          return parsed;
         }
       }
     } catch {
@@ -104,28 +371,689 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return INITIAL_PRODUCTS;
   });
 
-  const addProduct = (newProd: Product & { variants: ProductVariant[] }) => {
-    setProducts((prev) => {
-      const next = [newProd, ...prev];
-      try {
-        const customProds = next.filter((p) => p.id.startsWith('prod-custom-') || !INITIAL_PRODUCTS.some((ip) => ip.id === p.id));
-        localStorage.setItem('helenbox_products_custom', JSON.stringify(customProds));
-      } catch {
-        // ignore storage errors
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_products_v4', JSON.stringify(products));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [products]);
+
+  // Invoices state with persistence
+  const [invoices, setInvoices] = useState<SupplierInvoice[]>(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_invoices_v4');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
       }
-      return next;
-    });
+    } catch {
+      // ignore
+    }
+    return INITIAL_INVOICES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_invoices_v4', JSON.stringify(invoices));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [invoices]);
+
+  // Queue of new items from Invoice sent to NewProductPage
+  const [pendingInvoiceItems, setPendingInvoiceItems] = useState<InvoiceItem[]>(() => {
+    try {
+      const saved = sessionStorage.getItem('helenbox_pending_invoice_items');
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('helenbox_pending_invoice_items', JSON.stringify(pendingInvoiceItems));
+    } catch {
+      // ignore
+    }
+  }, [pendingInvoiceItems]);
+
+  const findProductBySku = useCallback(
+    (sku: string) => {
+      return matchSkuInProducts(products, sku);
+    },
+    [products]
+  );
+
+  // ============================================================================
+  // CRUD DE PRODUTOS
+  // ============================================================================
+  const addProduct = (
+    newProd: Product & { variants: ProductVariant[] },
+    options?: { fromPendingInvoice?: boolean }
+  ) => {
+    const isFromInvoice = Boolean(options?.fromPendingInvoice);
+
+    // Se veio do pré-cadastro de um Invoice pendente, cadastra o SKU no catálogo com estoque 0
+    // para que o estoque só seja alimentado quando o usuário clicar em "Confirmar e Alimentar Sistema" no Invoice.
+    const productToSave: Product & { variants: ProductVariant[] } = isFromInvoice
+      ? {
+          ...newProd,
+          total_stock_units: 0,
+          variants: newProd.variants.map((v) => ({
+            ...v,
+            stock_units: 0,
+            qty_original: 0,
+            boxes_count: 0,
+          })),
+        }
+      : newProd;
+
+    setProducts((prev) => [productToSave, ...prev]);
+
+    const candidateSkus = new Set(
+      [
+        productToSave.supplier_code,
+        productToSave.sku_helenbox,
+        ...productToSave.variants.map((v) => v.variant_sku),
+      ]
+        .filter(Boolean)
+        .map((s) => s.trim().toUpperCase())
+    );
+
+    const newVariantId = productToSave.variants[0]?.id || `var-${productToSave.id}-0`;
+
+    // Vincular o SKU recém-cadastrado nos itens de Invoice correspondentes (mantendo stock_fed: false até o usuário confirmar no Invoice)
+    setInvoices((prevInvoices) =>
+      prevInvoices.map((inv) => {
+        let changed = false;
+        const updatedItems = inv.items.map((it) => {
+          if (candidateSkus.has(it.supplier_code.trim().toUpperCase())) {
+            changed = true;
+            return {
+              ...it,
+              matched_variant_id: newVariantId,
+              stock_fed: it.stock_fed ?? false,
+            };
+          }
+          return it;
+        });
+        if (!changed) return inv;
+        return recalculateInvoiceTotals({
+          ...inv,
+          items: updatedItems,
+        });
+      })
+    );
+
+    setPendingInvoiceItems((prev) =>
+      prev.filter((it) => !candidateSkus.has(it.supplier_code.trim().toUpperCase()))
+    );
 
     const newLog: ActionAuditLog = {
       id: `log-${Date.now()}`,
       user_name: user?.name || 'Administrador',
-      action_type: 'RELOCATE',
-      location: newProd.location_summary || 'Galpão 1',
-      details: `Cadastrou o produto ${newProd.name_pt} (SKU: ${newProd.sku_helenbox})`,
+      action_type: 'CREATE_PRODUCT',
+      location: productToSave.location_summary || 'Galpão 1',
+      details: isFromInvoice
+        ? `Cadastrou o novo SKU ${productToSave.sku_helenbox} (${productToSave.name_pt}) no catálogo. Aguardando confirmação no Invoice para alimentar estoque.`
+        : `Cadastrou o produto ${productToSave.name_pt} (SKU: ${productToSave.sku_helenbox} / Fornecedor: ${productToSave.supplier_code})`,
       created_at: 'Agora mesmo',
     };
     setLogs((prev) => [newLog, ...prev]);
   };
+
+  const updateProduct = (updatedProd: Product & { variants: ProductVariant[] }) => {
+    const recalculatedTotal = updatedProd.variants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
+    const firstVar = updatedProd.variants[0];
+    const locSummary = firstVar
+      ? `${firstVar.warehouse_code === 'DEP2' ? 'Galpão 2' : 'Galpão 1'} • Rua ${firstVar.aisle || 'A'}-${firstVar.shelf || '01'}`
+      : updatedProd.location_summary;
+
+    const normalizedProd: Product & { variants: ProductVariant[] } = {
+      ...updatedProd,
+      variants_count: updatedProd.variants.length,
+      total_stock_units: recalculatedTotal,
+      location_summary: locSummary,
+    };
+
+    setProducts((prev) => prev.map((p) => (p.id === normalizedProd.id ? normalizedProd : p)));
+
+    setLogs((prev) => [
+      {
+        id: `log-upd-prod-${Date.now()}`,
+        user_name: user?.name || 'Administrador',
+        action_type: 'CREATE_PRODUCT',
+        location: normalizedProd.location_summary || 'Galpão 1',
+        details: `Editou informações do produto ${normalizedProd.name_pt} (${normalizedProd.supplier_code})`,
+        created_at: 'Agora mesmo',
+      },
+      ...prev,
+    ]);
+  };
+
+  const deleteProduct = (productId: string) => {
+    const target = products.find((p) => p.id === productId);
+    setProducts((prev) => prev.filter((p) => p.id !== productId));
+
+    if (target) {
+      setLogs((prev) => [
+        {
+          id: `log-del-prod-${Date.now()}`,
+          user_name: user?.name || 'Administrador',
+          action_type: 'CREATE_PRODUCT',
+          location: target.location_summary || 'Galpão 1',
+          details: `Excluiu o produto ${target.name_pt} (SKU: ${target.supplier_code}) do catálogo.`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const deleteProductVariant = (productId: string, variantId: string) => {
+    setProducts((prev) => {
+      const targetProd = prev.find((p) => p.id === productId);
+      if (!targetProd) return prev;
+      if (targetProd.variants.length <= 1) {
+        return prev.filter((p) => p.id !== productId);
+      }
+      const nextVariants = targetProd.variants.filter((v) => v.id !== variantId);
+      const nextTotal = nextVariants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
+      return prev.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              variants: nextVariants,
+              variants_count: nextVariants.length,
+              total_stock_units: nextTotal,
+            }
+          : p
+      );
+    });
+  };
+
+  const relocateProductVariant = (
+    variantId: string,
+    target: { warehouse_code: string; aisle: string; shelf: string; level?: string }
+  ) => {
+    setProducts((prev) =>
+      prev.map((p) => {
+        const hasVariant = p.variants.some((v) => v.id === variantId);
+        if (!hasVariant) return p;
+
+        const updatedVariants = p.variants.map((v) => {
+          if (v.id !== variantId) return v;
+          return {
+            ...v,
+            warehouse_code: target.warehouse_code,
+            aisle: target.aisle,
+            shelf: target.shelf,
+            level: target.level || v.level || 'N1',
+          };
+        });
+
+        const distinctAisles = Array.from(new Set(updatedVariants.map((v) => v.aisle).filter(Boolean)));
+        const summary = distinctAisles.length > 0 ? `Galpão 1 • Rua ${distinctAisles.join(', ')}` : p.location_summary;
+
+        return {
+          ...p,
+          variants: updatedVariants,
+          location_summary: summary,
+        };
+      })
+    );
+  };
+
+  // ============================================================================
+  // IMPORTAÇÃO, CONFERÊNCIA, CONFIRMAÇÃO E CRUD DE INVOICES
+  // ============================================================================
+
+  /**
+   * 1. Importa a planilha APENAS para conferência (NÃO alimenta o estoque direto).
+   * O usuário irá verificar os itens, conferir a carga, editar/excluir se necessário
+   * e só depois clicar em "Confirmar e Alimentar Sistema".
+   */
+  const processImportedInvoices = (imported: SupplierInvoice[]): InvoiceImportProcessResult => {
+    let matchedCount = 0;
+    let totalPieces = 0;
+    let totalBoxes = 0;
+    const newItemsMap = new Map<string, InvoiceItem>();
+
+    const stagedInvoices: SupplierInvoice[] = imported.map((inv) => {
+      totalPieces += inv.total_pieces || 0;
+      totalBoxes += inv.total_boxes || 0;
+
+      const updatedItems = inv.items.map((item) => {
+        const match = matchSkuInProducts(products, item.supplier_code);
+        if (match) {
+          matchedCount++;
+          return {
+            ...item,
+            matched_variant_id: match.variant.id,
+            stock_fed: false, // Aguardando conferência e confirmação manual do usuário
+            physical_checked_qty: 0,
+          };
+        } else {
+          const normSku = item.supplier_code.trim().toUpperCase();
+          if (!newItemsMap.has(normSku)) {
+            newItemsMap.set(normSku, {
+              ...item,
+              stock_fed: false,
+              physical_checked_qty: 0,
+            });
+          }
+          return {
+            ...item,
+            matched_variant_id: undefined,
+            stock_fed: false,
+            physical_checked_qty: 0,
+          };
+        }
+      });
+
+      return {
+        ...inv,
+        status: 'PENDING', // Pendente de conferência e confirmação
+        items: updatedItems,
+      };
+    });
+
+    setInvoices((prev) => {
+      const next = [...prev];
+      for (const stagedInv of stagedInvoices) {
+        const existingIdx = next.findIndex(
+          (i) =>
+            i.id === stagedInv.id ||
+            (i.upload_date === stagedInv.upload_date && i.container_type === stagedInv.container_type)
+        );
+        if (existingIdx >= 0) {
+          next[existingIdx] = { ...stagedInv, id: next[existingIdx].id };
+        } else {
+          next.unshift(stagedInv);
+        }
+      }
+      return next;
+    });
+
+    const newItems = Array.from(newItemsMap.values());
+    const firstInvoiceId = stagedInvoices[0]?.id || '';
+
+    setLogs((prev) => [
+      {
+        id: `log-inv-imp-${Date.now()}`,
+        user_name: user?.name || 'Administrador',
+        action_type: 'INVOICE_IMPORT',
+        target_id: stagedInvoices[0]?.invoice_number || 'Invoice',
+        details: `Importou planilha para conferência: ${matchedCount} SKUs encontrados no catálogo e ${newItems.length} SKUs novos. Aguardando conferência e confirmação para alimentar estoque.`,
+        created_at: 'Agora mesmo',
+      },
+      ...prev,
+    ]);
+
+    return {
+      matchedCount,
+      totalPieces,
+      totalBoxes,
+      newItems,
+      firstInvoiceId,
+    };
+  };
+
+  /**
+   * 2. Marca ou desmarca um item do Invoice como fisicamente conferido.
+   */
+  const toggleCheckInvoiceItem = (invoiceId: string, itemId: string, customCheckedQty?: number) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const updatedItems = inv.items.map((it) => {
+          if (it.id !== itemId) return it;
+          const nextCheckedQty =
+            customCheckedQty !== undefined
+              ? customCheckedQty
+              : it.physical_checked_qty > 0
+              ? 0
+              : it.quantity_pcs;
+          return {
+            ...it,
+            physical_checked_qty: nextCheckedQty,
+          };
+        });
+        return {
+          ...inv,
+          items: updatedItems,
+        };
+      })
+    );
+  };
+
+  /**
+   * 3. Marca ou desmarca todos os itens de um Invoice como fisicamente conferidos.
+   */
+  const checkAllInvoiceItems = (invoiceId: string, checked: boolean) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const updatedItems = inv.items.map((it) => ({
+          ...it,
+          physical_checked_qty: checked ? it.quantity_pcs : it.stock_fed ? it.quantity_pcs : 0,
+        }));
+        return {
+          ...inv,
+          items: updatedItems,
+        };
+      })
+    );
+  };
+
+  /**
+   * 4. Confirma e alimenta o estoque de 1 item específico do Invoice.
+   */
+  const feedProductStockFromInvoiceItem = (invoiceId: string, itemId: string) => {
+    const targetInv = invoices.find((i) => i.id === invoiceId);
+    const targetItem = targetInv?.items.find((it) => it.id === itemId);
+    if (!targetInv || !targetItem || targetItem.stock_fed) return;
+
+    const match = matchSkuInProducts(products, targetItem.supplier_code);
+    if (!match) return;
+
+    const qtyToFeed =
+      targetItem.physical_checked_qty > 0 ? targetItem.physical_checked_qty : targetItem.quantity_pcs;
+
+    setProducts((prev) =>
+      prev.map((prod) => {
+        if (prod.id !== match.product.id) return prod;
+        const updatedVariants = prod.variants.map((v) => {
+          if (v.id !== match.variant.id) return v;
+          const addedBoxes = targetItem.master_boxes || 0;
+          return {
+            ...v,
+            stock_units: (v.stock_units || 0) + qtyToFeed,
+            qty_original: (v.qty_original || 0) + (targetItem.qty_original || qtyToFeed),
+            boxes_count: (v.boxes_count || 0) + addedBoxes,
+            units_per_box: targetItem.units_per_box || v.units_per_box,
+            is_mixed_box: targetItem.is_mixed_box ?? v.is_mixed_box,
+            box_numbers: targetItem.box_numbers || v.box_numbers,
+            packaging_info: targetItem.packaging_info || v.packaging_info,
+          };
+        });
+        const newTotalStock = updatedVariants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
+        return {
+          ...prod,
+          total_stock_units: newTotalStock,
+          variants: updatedVariants,
+        };
+      })
+    );
+
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const updatedItems = inv.items.map((it) =>
+          it.id === itemId
+            ? {
+                ...it,
+                matched_variant_id: match.variant.id,
+                stock_fed: true,
+                physical_checked_qty: qtyToFeed,
+              }
+            : it
+        );
+        const allFed = updatedItems.every((it) => it.stock_fed);
+        return {
+          ...inv,
+          status: allFed ? 'RECONCILED' : 'PROCESSED',
+          items: updatedItems,
+        };
+      })
+    );
+  };
+
+  /**
+   * 5. Confirma o Invoice inteiro após conferência e alimenta o sistema com todos os SKUs existentes pendentes.
+   */
+  const confirmAndFeedInvoiceToSystem = (invoiceId: string): InvoiceConfirmFeedResult => {
+    const targetInv = invoices.find((i) => i.id === invoiceId);
+    if (!targetInv) {
+      return { fedCount: 0, fedPiecesTotal: 0, fedBoxesTotal: 0, pendingNewSkusCount: 0 };
+    }
+
+    let fedCount = 0;
+    let fedPiecesTotal = 0;
+    let fedBoxesTotal = 0;
+    let pendingNewSkusCount = 0;
+
+    const stockAdditionsByVariant = new Map<
+      string,
+      {
+        addedUnits: number;
+        addedOrig: number;
+        addedBoxes: number;
+        unitsPerBox?: number;
+        isMixed?: boolean;
+        boxNumbers?: string;
+        packagingInfo?: string;
+      }
+    >();
+
+    const updatedItems = targetInv.items.map((item) => {
+      const match = matchSkuInProducts(products, item.supplier_code);
+      if (!match) {
+        pendingNewSkusCount++;
+        return item;
+      }
+
+      if (item.stock_fed) {
+        return {
+          ...item,
+          matched_variant_id: match.variant.id,
+          physical_checked_qty: item.physical_checked_qty > 0 ? item.physical_checked_qty : item.quantity_pcs,
+        };
+      }
+
+      const qtyToFeed = item.physical_checked_qty > 0 ? item.physical_checked_qty : item.quantity_pcs;
+      fedCount++;
+      fedPiecesTotal += qtyToFeed;
+      fedBoxesTotal += item.master_boxes || 0;
+
+      const prevAdd = stockAdditionsByVariant.get(match.variant.id) || {
+        addedUnits: 0,
+        addedOrig: 0,
+        addedBoxes: 0,
+      };
+      stockAdditionsByVariant.set(match.variant.id, {
+        addedUnits: prevAdd.addedUnits + qtyToFeed,
+        addedOrig: prevAdd.addedOrig + (item.qty_original || qtyToFeed),
+        addedBoxes: prevAdd.addedBoxes + (item.master_boxes || 0),
+        unitsPerBox: item.units_per_box || prevAdd.unitsPerBox,
+        isMixed: item.is_mixed_box ?? prevAdd.isMixed,
+        boxNumbers: item.box_numbers || prevAdd.boxNumbers,
+        packagingInfo: item.packaging_info || prevAdd.packagingInfo,
+      });
+
+      return {
+        ...item,
+        matched_variant_id: match.variant.id,
+        stock_fed: true,
+        physical_checked_qty: qtyToFeed,
+      };
+    });
+
+    if (stockAdditionsByVariant.size > 0) {
+      setProducts((prev) =>
+        prev.map((prod) => {
+          const hasAnyMatch = prod.variants.some((v) => stockAdditionsByVariant.has(v.id));
+          if (!hasAnyMatch) return prod;
+
+          const updatedVariants = prod.variants.map((v) => {
+            const addition = stockAdditionsByVariant.get(v.id);
+            if (!addition) return v;
+            return {
+              ...v,
+              stock_units: (v.stock_units || 0) + addition.addedUnits,
+              qty_original: (v.qty_original || 0) + addition.addedOrig,
+              boxes_count: (v.boxes_count || 0) + addition.addedBoxes,
+              units_per_box: addition.unitsPerBox || v.units_per_box,
+              is_mixed_box: addition.isMixed ?? v.is_mixed_box,
+              box_numbers: addition.boxNumbers || v.box_numbers,
+              packaging_info: addition.packagingInfo || v.packaging_info,
+            };
+          });
+
+          const newTotalStock = updatedVariants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
+          return {
+            ...prod,
+            total_stock_units: newTotalStock,
+            variants: updatedVariants,
+          };
+        })
+      );
+    }
+
+    const allFed = updatedItems.every((it) => it.stock_fed);
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: allFed ? 'RECONCILED' : 'PROCESSED',
+              items: updatedItems,
+            }
+          : inv
+      )
+    );
+
+    if (fedCount > 0) {
+      setLogs((prev) => [
+        {
+          id: `log-inv-conf-${Date.now()}`,
+          user_name: user?.name || 'Administrador',
+          action_type: 'INVOICE_IMPORT',
+          target_id: targetInv.invoice_number,
+          details: `Confirmou conferência do ${targetInv.invoice_number} e alimentou o estoque: ${fedCount} SKUs (+${fedPiecesTotal.toLocaleString('pt-BR')} peças / ${fedBoxesTotal} caixas).`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+
+    return {
+      fedCount,
+      fedPiecesTotal,
+      fedBoxesTotal,
+      pendingNewSkusCount,
+    };
+  };
+
+  /**
+   * 6. CRUD: Editar Cabeçalho do Invoice
+   */
+  const updateInvoiceHeader = (invoiceId: string, updates: Partial<SupplierInvoice>) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        return {
+          ...inv,
+          ...updates,
+        };
+      })
+    );
+  };
+
+  /**
+   * 7. CRUD: Excluir Invoice
+   */
+  const deleteInvoice = (invoiceId: string) => {
+    const target = invoices.find((i) => i.id === invoiceId);
+    setInvoices((prev) => prev.filter((i) => i.id !== invoiceId));
+    if (target) {
+      setLogs((prev) => [
+        {
+          id: `log-inv-del-${Date.now()}`,
+          user_name: user?.name || 'Administrador',
+          action_type: 'INVOICE_IMPORT',
+          target_id: target.invoice_number,
+          details: `Excluiu o invoice "${target.invoice_number}".`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  /**
+   * 8. CRUD: Adicionar Item ao Invoice
+   */
+  const addInvoiceItem = (invoiceId: string, newItemData: Omit<InvoiceItem, 'id' | 'invoice_id'>) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const match = matchSkuInProducts(products, newItemData.supplier_code);
+        const newItem: InvoiceItem = {
+          ...newItemData,
+          id: `item-${invoiceId}-${Date.now()}`,
+          invoice_id: invoiceId,
+          line_number: inv.items.length + 1,
+          matched_variant_id: match?.variant.id,
+          stock_fed: false,
+          physical_checked_qty: newItemData.physical_checked_qty ?? 0,
+        };
+        return recalculateInvoiceTotals({
+          ...inv,
+          items: [...inv.items, newItem],
+        });
+      })
+    );
+  };
+
+  /**
+   * 9. CRUD: Editar Item do Invoice
+   */
+  const updateInvoiceItem = (invoiceId: string, itemId: string, updates: Partial<InvoiceItem>) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const updatedItems = inv.items.map((it) => {
+          if (it.id !== itemId) return it;
+          const nextSku = updates.supplier_code !== undefined ? updates.supplier_code : it.supplier_code;
+          const match = matchSkuInProducts(products, nextSku);
+          return {
+            ...it,
+            ...updates,
+            matched_variant_id: match?.variant.id,
+          };
+        });
+        return recalculateInvoiceTotals({
+          ...inv,
+          items: updatedItems,
+        });
+      })
+    );
+  };
+
+  /**
+   * 10. CRUD: Excluir Item do Invoice
+   */
+  const deleteInvoiceItem = (invoiceId: string, itemId: string) => {
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const updatedItems = inv.items.filter((it) => it.id !== itemId);
+        return recalculateInvoiceTotals({
+          ...inv,
+          items: updatedItems,
+        });
+      })
+    );
+  };
+
   const [orders, setOrders] = useState(INITIAL_ORDERS);
   const [activePickingOrderId, setActivePickingOrderId] = useState<string | null>(null);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(INITIAL_TEAM_MEMBERS);
@@ -152,11 +1080,22 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     productName: '',
   });
 
+  // Product Specification / Details Modal State
+  const [detailModalTarget, setDetailModalTarget] = useState<{
+    isOpen: boolean;
+    product: (Product & { variants: ProductVariant[] }) | null;
+    variant?: ProductVariant;
+  }>({
+    isOpen: false,
+    product: null,
+    variant: undefined,
+  });
+
   const openRelocateModal = (product?: Product & { variants?: ProductVariant[] }, variant?: ProductVariant) => {
     setRelocateTarget({
       isOpen: true,
-      productName: product ? product.name_pt : products[0].name_pt,
-      variant: variant || (product?.variants ? product.variants[0] : products[0].variants[0]),
+      productName: product ? product.name_pt : products[0]?.name_pt || '',
+      variant: variant || (product?.variants ? product.variants[0] : products[0]?.variants[0]),
     });
   };
 
@@ -167,7 +1106,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const openLabelModal = (
     product: Product & { variants?: ProductVariant[] },
     variant?: ProductVariant,
-    uom?: ProductUom,
+    uom?: ProductUom
   ) => {
     setLabelModalTarget({
       isOpen: true,
@@ -179,6 +1118,23 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const closeLabelModal = () => {
     setLabelModalTarget((prev) => ({ ...prev, isOpen: false }));
+  };
+
+  const openDetailModal = (
+    product: Product & { variants?: ProductVariant[] },
+    variant?: ProductVariant
+  ) => {
+    const fullProd = products.find((p) => p.id === product.id) || (product as Product & { variants: ProductVariant[] });
+    const targetVariant = variant || fullProd?.variants?.[0];
+    setDetailModalTarget({
+      isOpen: true,
+      product: fullProd,
+      variant: targetVariant,
+    });
+  };
+
+  const closeDetailModal = () => {
+    setDetailModalTarget((prev) => ({ ...prev, isOpen: false }));
   };
 
   const handleRelocateSuccess = (newLocation: string, qty: number, targetName?: string) => {
@@ -215,18 +1171,65 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ]);
   };
 
+  const handleDeleteMember = (memberId: string) => {
+    const target = teamMembers.find((m) => m.id === memberId);
+    setTeamMembers((prev) => prev.filter((m) => m.id !== memberId));
+    if (target) {
+      setLogs((prev) => [
+        {
+          id: `log-del-user-${Date.now()}`,
+          user_name: user?.name || 'Administrador',
+          action_type: 'LOGIN',
+          details: `Removeu o colaborador ${target.name} da equipe.`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+  };
+
   const value: AppContextValue = {
     theme,
     toggleTheme,
     warehouses,
     currentWarehouse,
     setCurrentWarehouse,
+    addWarehouse,
+    updateWarehouse,
+    deleteWarehouse,
+    storageAisles,
+    addStorageAisle,
+    updateStorageAisle,
+    deleteStorageAisle,
+    storageShelves,
+    addStorageShelf,
+    updateStorageShelf,
+    deleteStorageShelf,
     products,
     addProduct,
+    updateProduct,
+    deleteProduct,
+    deleteProductVariant,
+    relocateProductVariant,
     orders,
     setOrders,
     activePickingOrderId,
     setActivePickingOrderId,
+    invoices,
+    setInvoices,
+    findProductBySku,
+    processImportedInvoices,
+    toggleCheckInvoiceItem,
+    checkAllInvoiceItems,
+    feedProductStockFromInvoiceItem,
+    confirmAndFeedInvoiceToSystem,
+    updateInvoiceHeader,
+    deleteInvoice,
+    addInvoiceItem,
+    updateInvoiceItem,
+    deleteInvoiceItem,
+    pendingInvoiceItems,
+    setPendingInvoiceItems,
     teamMembers,
     setTeamMembers,
     logs,
@@ -234,12 +1237,16 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     handleRelocateSuccess,
     handleUpdateMember,
     handleAddMember,
+    handleDeleteMember,
     relocateTarget,
     openRelocateModal,
     closeRelocateModal,
     labelModalTarget,
     openLabelModal,
     closeLabelModal,
+    detailModalTarget,
+    openDetailModal,
+    closeDetailModal,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

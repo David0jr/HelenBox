@@ -250,12 +250,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '50%',
-                backgroundColor: '#ECFDF5',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#059669',
+                color: 'var(--text-secondary)',
                 marginBottom: '12px',
               }}
             >
@@ -275,12 +276,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '50%',
-                backgroundColor: '#FEF2F2',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: 'var(--helen-red)',
+                color: 'var(--text-secondary)',
                 marginBottom: '12px',
               }}
             >
@@ -289,7 +291,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               CAIXAS MASTER (CXM)
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--helen-red)', letterSpacing: '-0.5px' }}>
+            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
               {masterBoxesCount} <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>caixas</span>
             </div>
           </div>
@@ -300,12 +302,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '50%',
-                backgroundColor: '#EFF6FF',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#2563EB',
+                color: 'var(--text-secondary)',
                 marginBottom: '12px',
               }}
             >
@@ -314,7 +317,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               PRIORIDADE FEFO (VALIDADE)
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: '#2563EB', letterSpacing: '-0.5px' }}>
+            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
               2 <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>lotes</span>
             </div>
           </div>
@@ -325,12 +328,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '50%',
-                backgroundColor: '#FFFBEB',
+                borderRadius: '8px',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#D97706',
+                color: 'var(--text-secondary)',
                 marginBottom: '12px',
               }}
             >
@@ -339,26 +343,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               EXPEDIÇÃO MULTICANAL
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: '#D97706', letterSpacing: '-0.5px' }}>
+            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
               {pendingOrders.length} <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>pedidos</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 3. Two Columns: Fila de Pedidos para Bipagem (Substituted Destaques) + Movimentações Recentes */}
+      {/* 3. Two Columns: Fila de Pedidos para Bipagem + Movimentações Recentes */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '20px' }}>
         {/* Left: Fila de Pedidos Multicanal (High Utility, Actionable) */}
         <div className="card" style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {/* Header & Filter Tabs */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
             <div>
-              <h2 style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '-0.3px', color: 'var(--text-primary)' }}>
-                Fila de Pedidos para Bipagem & Expedição
+              <h2 style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '-0.3px', color: 'var(--text-primary)', margin: 0 }}>
+                Fila de Pedidos
               </h2>
-              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                Separação orientada por lote FEFO e conferência multicanal
-              </p>
             </div>
 
             {/* Channel Filter Pills */}
@@ -461,26 +462,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     <span
                       style={{
                         fontSize: '11px',
-                        fontWeight: 700,
-                        padding: '3px 9px',
-                        borderRadius: 'var(--radius-pill)',
-                        backgroundColor: isShopee ? '#FFF7ED' : '#F0FDF4',
-                        color: isShopee ? '#EA580C' : '#16A34A',
-                        border: `1px solid ${isShopee ? '#FDBA74' : '#86EFAC'}`,
+                        fontWeight: 500,
+                        padding: '2px 7px',
+                        borderRadius: '5px',
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-secondary)',
+                        border: '1px solid var(--border-light)',
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '4px',
+                        gap: '5px',
                         flexShrink: 0,
                       }}
                     >
-                      {isShopee ? <Truck size={11} /> : <Smartphone size={11} />}
-                      {isShopee ? 'Shopee' : 'WhatsApp'}
+                      {isShopee ? <Truck size={12} color="var(--text-muted)" /> : <Smartphone size={12} color="var(--text-muted)" />}
+                      <span>{isShopee ? 'Shopee' : 'WhatsApp'}</span>
                     </span>
 
                     <span
                       style={{
                         fontSize: '13px',
-                        fontWeight: 700,
+                        fontWeight: 600,
                         color: 'var(--text-primary)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -595,14 +596,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span
                         style={{
-                          width: '7px',
-                          height: '7px',
+                          width: '6px',
+                          height: '6px',
                           borderRadius: '50%',
-                          backgroundColor: isScanOut ? '#10B981' : isRelocate ? '#2563EB' : 'var(--helen-red)',
+                          backgroundColor: 'var(--text-muted)',
                           flexShrink: 0,
                         }}
                       />
-                      <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '12px' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '12px' }}>
                         {l.user_name}
                       </span>
                     </div>

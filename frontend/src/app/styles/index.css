@@ -16,11 +16,16 @@ html, body, #root {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.011em;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 h1, h2, h3, h4, h5, h6 {
   color: var(--text-primary);
   font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.025em;
   text-align: left;
 }
 
@@ -160,13 +165,13 @@ h1, h2, h3, h4, h5, h6 {
   font-size: 12px;
 }
 
-/* Cards & Surfaces - Reference has large smooth 20px radius */
+/* Cards & Surfaces - Clean +money style */
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-card);
   padding: 24px;
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
   transition: border-color var(--transition-fast);
 }
 
@@ -176,7 +181,7 @@ h1, h2, h3, h4, h5, h6 {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-card);
   overflow: hidden;
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
 }
 
 .hb-table {
@@ -189,10 +194,10 @@ h1, h2, h3, h4, h5, h6 {
 .hb-table th {
   background: var(--bg-surface-hover);
   color: var(--text-muted);
-  font-weight: 700;
+  font-weight: 600;
   text-transform: uppercase;
   font-size: 11px;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border-light);
 }

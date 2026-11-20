@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
 :root {
   /* Brand Core (Helen Color) */
@@ -25,16 +25,16 @@
   --color-neutral-badge: #f3f4f6;
   --color-neutral-text: #4b5563;
 
-  /* Typography - Unified single font family per audio 1 */
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'Plus Jakarta Sans', monospace;
+  /* Typography - Clean, Sophisticated Inter */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
 
   /* Radius Matching Reference Image (+money) */
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 20px;
-  --radius-card: 20px;
+  --radius-lg: 16px;
+  --radius-card: 16px;
   --radius-pill: 9999px;
 
   /* Transitions */
@@ -42,35 +42,35 @@
   --transition-normal: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Light Theme - Clean, Executive, Soft White */
+/* Light Theme - Clean, Executive, Soft White identical to Menu (+money style) */
 body[data-theme='light'] {
-  --bg-app: #f9fafb;
+  --bg-app: #ffffff;
   --bg-sidebar: #ffffff;
   --bg-topbar: #ffffff;
   --bg-surface: #ffffff;
-  --bg-surface-hover: #f3f4f6;
+  --bg-surface-hover: #f9fafb;
   --bg-card: #ffffff;
   --bg-card-hover: #ffffff;
   --bg-elevated: #ffffff;
   --bg-input: #ffffff;
 
-  --border-light: #f3f4f6;
-  --border-subtle: #f9fafb;
-  --border-hover: #e5e7eb;
+  --border-light: #eef1f4;
+  --border-subtle: #f6f8fa;
+  --border-hover: #e2e8f0;
   --border-focus: #111827;
 
   --text-primary: #111827;
-  --text-secondary: #4b5563;
-  --text-muted: #9ca3af;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
   --text-inverse: #ffffff;
 
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.03), 0 1px 2px rgba(0, 0, 0, 0.02);
-  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.04), 0 2px 4px -1px rgba(0, 0, 0, 0.02);
-  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
+  --shadow-sm: none;
+  --shadow-card: none;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 12px 24px rgba(0, 0, 0, 0.06);
 
-  --table-stripe: #fafafa;
-  --table-hover: #f9fafb;
+  --table-stripe: #fafbfc;
+  --table-hover: #f8fafc;
 }
 
 /* Dark Theme */

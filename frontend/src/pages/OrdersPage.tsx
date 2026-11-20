@@ -706,18 +706,18 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '6px',
+                            gap: '5px',
                             fontSize: '11px',
-                            fontWeight: 700,
-                            color: '#065F46',
-                            background: '#D1FAE5',
-                            border: '1px solid #10B981',
+                            fontWeight: 500,
+                            color: 'var(--text-primary)',
+                            background: 'var(--bg-surface-hover)',
+                            border: '1px solid var(--border-light)',
                             padding: '3px 8px',
-                            borderRadius: 'var(--radius-pill)',
+                            borderRadius: '6px',
                             alignSelf: 'flex-start',
                           }}
                         >
-                          <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
+                          <UserIcon size={11} color="var(--text-secondary)" />
                           <span>Separador: <strong>{ord.assigned_to_name || 'Operador'}</strong></span>
                         </div>
                       )}
@@ -734,11 +734,11 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                             background: 'var(--bg-surface-hover)',
                             border: '1px solid var(--border-light)',
                             padding: '2px 7px',
-                            borderRadius: 'var(--radius-pill)',
+                            borderRadius: '6px',
                             alignSelf: 'flex-start',
                           }}
                         >
-                          <UserIcon size={10} />
+                          <UserIcon size={10} color="var(--text-muted)" />
                           <span>
                             {ord.status === 'CHECKED' ? 'Conferido por: ' : 'Atribuído a: '}
                             <strong>{ord.assigned_to_name}</strong>
@@ -754,16 +754,16 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                             alignItems: 'center',
                             gap: '4px',
                             fontSize: '10.5px',
-                            fontWeight: 700,
-                            background: '#FEF3C7',
-                            border: '1px solid #F59E0B',
-                            color: '#92400E',
+                            fontWeight: 500,
+                            background: 'rgba(239, 68, 68, 0.07)',
+                            border: '1px solid rgba(239, 68, 68, 0.2)',
+                            color: '#B91C1C',
                             padding: '2px 8px',
-                            borderRadius: 'var(--radius-pill)',
+                            borderRadius: '6px',
                             alignSelf: 'flex-start',
                           }}
                         >
-                          <ShieldAlert size={11} color="#D97706" />
+                          <ShieldAlert size={11} color="#DC2626" />
                           <span>{ord.divergences?.length || 1} Divergência(s) Bipagem</span>
                         </div>
                       )}
@@ -1000,15 +1000,16 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span
                     style={{
-                      fontSize: '10.5px',
-                      fontWeight: 800,
+                      fontSize: '11px',
+                      fontWeight: 500,
                       padding: '2px 8px',
-                      borderRadius: 'var(--radius-pill)',
-                      background: selectedOrderModal.channel === 'SHOPEE' ? '#EE4D2D' : '#25D366',
-                      color: '#FFFFFF',
+                      borderRadius: '5px',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      color: 'var(--text-secondary)',
                     }}
                   >
-                    {selectedOrderModal.channel}
+                    {selectedOrderModal.channel === 'SHOPEE' ? 'Shopee' : 'WhatsApp'}
                   </span>
                   <h2
                     style={{
@@ -1176,14 +1177,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     width: '36px',
                     height: '36px',
                     borderRadius: '50%',
-                    background: selectedOrderModal.assigned_to_name ? '#D1FAE5' : 'var(--bg-card)',
-                    border: selectedOrderModal.assigned_to_name ? '1px solid #10B981' : '1px solid var(--border-light)',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-light)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <UserIcon size={18} color={selectedOrderModal.assigned_to_name ? '#065F46' : 'var(--text-muted)'} />
+                  <UserIcon size={18} color="var(--text-secondary)" />
                 </div>
                 <div>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>

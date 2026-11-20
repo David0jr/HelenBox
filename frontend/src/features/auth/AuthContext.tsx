@@ -67,6 +67,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(false);
   }, []);
 
+  const loginWithUser = useCallback((userToLogin: User, rememberMe = true) => {
+    const mockToken = generateMockJWT(userToLogin);
+    authStorage.setToken(mockToken, rememberMe);
+    authStorage.setUser(userToLogin, rememberMe);
+    setToken(mockToken);
+    setUser(userToLogin);
+  }, []);
+
   const logout = useCallback(() => {
     authStorage.clear();
     setToken(null);
@@ -148,6 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticated,
     isLoading,
     login,
+    loginWithUser,
     logout,
     requestPasswordReset,
     resetPasswordWithCode,

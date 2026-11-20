@@ -147,22 +147,50 @@ export interface SupplierInvoice {
   invoice_number: string;
   file_name: string;
   upload_date: string;
+  container_type?: string;
+  origin_agent?: string;
+  gross_weight_kg?: number;
+  volume_cbm?: number;
+  own_boxes?: number;
+  mixed_boxes?: number;
+  total_merchandise_cny?: number;
+  agent_fee_rate?: number;
+  agent_commission_cny?: number;
+  freight_cny?: number;
+  freight_note?: string;
+  grand_total_cny?: number;
+  observations?: string[];
   status: InvoiceStatus;
   total_items: number;
-  raw_chinese_json: string;
-  translated_json: string;
+  total_boxes?: number;
+  total_pieces?: number;
+  raw_chinese_json?: string;
+  translated_json?: string;
+  items?: InvoiceItem[];
 }
 
 export interface InvoiceItem {
   id: string;
   invoice_id: string;
+  line_number?: number;
   supplier_code: string;
-  raw_name_cn: string;
+  raw_name_cn?: string;
   translated_name_pt: string;
+  description_pt?: string;
+  packaging_info?: string;
+  unit_label?: string;
+  qty_original?: number;
   quantity_pcs: number;
-  master_boxes?: number;
   unit_price?: number;
+  unit_price_cny?: number;
+  total_price_cny?: number;
+  master_boxes?: number;
+  units_per_box?: number;
+  is_mixed_box?: boolean;
+  box_numbers?: string;
+  image_url?: string;
   matched_variant_id?: string;
+  stock_fed?: boolean;
   physical_checked_qty: number;
 }
 

@@ -7,7 +7,7 @@ import {
   MapPin,
   Barcode,
   ShoppingBag,
-  ShieldCheck,
+  Users,
   History,
   Settings,
   ChevronLeft,
@@ -96,17 +96,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Determine active tab from URL pathname or fallback to controlledTab
   const currentPath = location.pathname;
-  const currentTab = ROUTE_TAB_MAP[currentPath] || controlledTab || 'dashboard';
+  const currentTab =
+    ROUTE_TAB_MAP[currentPath] ||
+    (currentPath.startsWith('/invoices') ? 'invoices' : undefined) ||
+    (currentPath.startsWith('/produtos') ? 'products' : undefined) ||
+    controlledTab ||
+    'dashboard';
 
   const navItems = [
     { id: 'dashboard' as NavTab, path: '/dashboard', label: 'Visão Geral', icon: LayoutDashboard },
     { id: 'orders' as NavTab, path: '/pedidos', label: 'Pedidos', icon: ShoppingBag },
     { id: 'products' as NavTab, path: '/produtos', label: 'Produtos', icon: Package },
     { id: 'picking' as NavTab, path: '/bipagem-picking', label: 'Bipagem / Picking', icon: Barcode },
-    { id: 'invoices' as NavTab, path: '/invoices-cn', label: 'Invoices CN', icon: FileSpreadsheet },
+    { id: 'invoices' as NavTab, path: '/invoices-cn', label: 'Invoices', icon: FileSpreadsheet },
     { id: 'warehouse' as NavTab, path: '/mapa-galpao', label: 'Mapa do Galpão', icon: MapPin },
     { id: 'relocate' as NavTab, path: '/realocar-carga', label: 'Realocar Carga', icon: Boxes },
-    { id: 'permissions' as NavTab, path: '/permissoes', label: 'Permissões', icon: ShieldCheck },
+    { id: 'permissions' as NavTab, path: '/permissoes', label: 'Meu Time', icon: Users },
     { id: 'movements' as NavTab, path: '/movimentacoes', label: 'Movimentações', icon: ArrowLeftRight },
     { id: 'logs' as NavTab, path: '/auditoria', label: 'Auditoria', icon: History },
     { id: 'settings' as NavTab, path: '/configuracoes', label: 'Configurações', icon: Settings },
@@ -166,9 +171,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           transition: 'all var(--transition-fast)',
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.color = 'var(--helen-red)';
-          e.currentTarget.style.borderColor = 'var(--helen-red)';
-          e.currentTarget.style.transform = 'scale(1.12)';
+          e.currentTarget.style.color = 'var(--text-primary)';
+          e.currentTarget.style.borderColor = 'var(--border-medium)';
+          e.currentTarget.style.transform = 'scale(1.08)';
         }}
         onMouseLeave={(e) => {
           e.currentTarget.style.color = 'var(--text-secondary)';
@@ -321,7 +326,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   background: isActive ? 'var(--bg-surface-hover)' : 'transparent',
                   color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
                   cursor: 'pointer',
-                  fontWeight: isActive ? 700 : 500,
+                  fontWeight: isActive ? 600 : 450,
                   fontSize: '13px',
                   fontFamily: 'var(--font-sans)',
                   transition: 'all var(--transition-fast)',

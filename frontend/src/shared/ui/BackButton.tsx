@@ -39,7 +39,7 @@ export const BackButton: React.FC<BackButtonProps> = ({
         borderRadius: 'var(--radius-pill, 9999px)',
         border: '1px solid var(--border-light)',
         background: 'var(--bg-surface, #ffffff)',
-        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
+        boxShadow: 'none',
         cursor: 'pointer',
         transition: 'all var(--transition-fast, 0.15s ease)',
         flexShrink: 0,
@@ -47,8 +47,8 @@ export const BackButton: React.FC<BackButtonProps> = ({
         ...style,
       }}
       onMouseEnter={(e) => {
-        e.currentTarget.style.color = 'var(--helen-red)';
-        e.currentTarget.style.borderColor = 'var(--helen-red)';
+        e.currentTarget.style.color = 'var(--text-primary)';
+        e.currentTarget.style.borderColor = 'var(--border-medium)';
         e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover, var(--bg-surface))';
         e.currentTarget.style.transform = 'translateX(-2px)';
       }}

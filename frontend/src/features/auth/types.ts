@@ -41,6 +41,7 @@ export interface ResetPasswordSubmit {
 
 export interface AuthContextValue extends AuthState {
   login: (credentials: LoginCredentials) => Promise<void>;
+  loginWithUser: (user: User, rememberMe?: boolean) => void;
   logout: () => void;
   requestPasswordReset: (email: string) => Promise<{ success: boolean; message: string; resetCode?: string }>;
   resetPasswordWithCode: (codeOrToken: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
