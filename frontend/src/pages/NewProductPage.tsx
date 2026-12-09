@@ -18,6 +18,7 @@ import {
 import { useApp } from '../app/context/AppContext';
 import { BackButton } from '../shared/ui/BackButton';
 import type { Product, ProductVariant, ProductUom, InvoiceItem } from '../shared/types';
+import { useViewport } from '../shared/hooks/useViewport';
 
 function inferCategoryFromProductName(namePt: string): string {
   const n = namePt.toLowerCase();
@@ -39,6 +40,7 @@ function inferCategoryFromProductName(namePt: string): string {
 
 export const NewProductPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const { addProduct, pendingInvoiceItems, setPendingInvoiceItems } = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -425,19 +427,19 @@ export const NewProductPage: React.FC = () => {
       <div
         className="card"
         style={{
-          padding: '18px 24px',
+          padding: isMobile ? '14px' : '18px 24px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '14px',
-          borderRadius: '16px',
+          gap: '12px',
+          borderRadius: isMobile ? '12px' : '16px',
           background: 'var(--bg-card)',
           border: '1px solid var(--border-hover)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px', textAlign: 'left' }}>
-          <BackButton onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')} />
+          {!isMobile && <BackButton onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')} />}
           <div>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', textAlign: 'left' }}>
               {pendingInvoiceItems.length > 0
@@ -446,18 +448,19 @@ export const NewProductPage: React.FC = () => {
                   })`
                 : 'PRODUTOS / NOVO CADASTRO'}
             </div>
-            <h1 style={{ fontSize: '22px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)', textAlign: 'left' }}>
+            <h1 style={{ fontSize: isMobile ? '18px' : '22px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)', textAlign: 'left' }}>
               {pendingInvoiceItems.length > 0 ? 'Cadastrar Produto Novo do Invoice' : 'Cadastrar Produto'}
             </h1>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', width: isMobile ? '100%' : 'auto' }}>
           <button
             type="button"
             className="btn btn-secondary"
             onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')}
             disabled={isSubmitting}
+            style={{ flex: isMobile ? 1 : 'initial', justifyContent: 'center' }}
           >
             Cancelar
           </button>
@@ -466,7 +469,7 @@ export const NewProductPage: React.FC = () => {
             className="btn btn-primary"
             onClick={handleSubmit}
             disabled={isSubmitting}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', flex: isMobile ? 1.5 : 'initial' }}
           >
             <Check size={16} />
             <span>
@@ -915,7 +918,7 @@ export const NewProductPage: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
             
             {/* Linha 1: Peças por Caixa Master + Qtd de Caixas Master */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', alignItems: 'flex-start' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px', alignItems: 'flex-start' }}>
               <div style={{ textAlign: 'left' }}>
                 <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                   Un. por Caixa Master:
@@ -976,7 +979,7 @@ export const NewProductPage: React.FC = () => {
             </div>
 
             {/* Linha 2: Box e Pacote editáveis lado a lado */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px' }}>
               <div style={{ textAlign: 'left' }}>
                 <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                   Box / Dúzia (Quantidade editável):
@@ -1107,7 +1110,7 @@ export const NewProductPage: React.FC = () => {
           </div>
 
           {hasExpiry && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', textAlign: 'left', marginTop: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px', textAlign: 'left', marginTop: '14px' }}>
               <div style={{ textAlign: 'left' }}>
                 <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                   Data de Validade (Mês/Ano ou DD/MM/AAAA):
@@ -1180,7 +1183,7 @@ export const NewProductPage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', textAlign: 'left' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '18px', textAlign: 'left' }}>
             <div style={{ textAlign: 'left' }}>
               <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                 Código na Planilha (Fornecedor / Invoice):
@@ -1254,7 +1257,7 @@ export const NewProductPage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '14px', textAlign: 'left' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '14px', textAlign: 'left' }}>
             <div style={{ textAlign: 'left' }}>
               <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                 Galpão:
@@ -1358,12 +1361,14 @@ export const NewProductPage: React.FC = () => {
         <div
           className="card"
           style={{
-            padding: '18px 24px',
+            padding: isMobile ? '14px' : '18px 24px',
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: isMobile ? 'column-reverse' : 'row',
+            alignItems: isMobile ? 'stretch' : 'center',
             justifyContent: 'space-between',
-            borderRadius: '16px',
-            marginBottom: '40px',
+            gap: '10px',
+            borderRadius: isMobile ? '12px' : '16px',
+            marginBottom: isMobile ? '12px' : '40px',
             background: 'var(--bg-card)',
             border: '1px solid var(--border-hover)',
           }}

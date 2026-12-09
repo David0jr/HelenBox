@@ -19,6 +19,7 @@ import { BackButton } from '../shared/ui/BackButton';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
 import { TAB_ROUTE_MAP } from '../widgets/Sidebar/Sidebar';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface WarehouseMapPageProps {
   currentWarehouse?: Warehouse;
@@ -40,6 +41,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
 }) => {
   const navigate = useNavigate();
   const appContext = useApp();
+  const { isMobile } = useViewport();
 
   const warehouses = propWarehouses || appContext.warehouses;
   const currentWarehouse = propCurrentWarehouse || appContext.currentWarehouse;
@@ -347,11 +349,12 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
         }}
       >
         {/* Lado Esquerdo: Voltar + Seletor Pílula de Galpão + Ação de Novo Galpão */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
+          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
 
           {/* Pílulas de Seleção de Galpão */}
           <div
+            className="hb-hide-scrollbar"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -360,6 +363,8 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
               borderRadius: 'var(--radius-pill)',
               border: '1px solid var(--border-light)',
               gap: '2px',
+              overflowX: 'auto',
+              maxWidth: '100%',
             }}
           >
             {warehouses.map((wh) => {
@@ -475,8 +480,8 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
         </div>
 
         {/* Lado Direito: Busca + Ações Rápidas (+ Nova Rua, + Novo Armário, Realocar) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 auto', justifyContent: 'flex-end' }}>
-          <div style={{ position: 'relative', minWidth: '180px', maxWidth: '300px', flex: '1 1 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 auto', justifyContent: isMobile ? 'stretch' : 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', minWidth: '160px', maxWidth: isMobile ? '100%' : '300px', flex: isMobile ? '1 1 100%' : '1 1 auto' }}>
             <input
               type="text"
               placeholder="Buscar rua ou armário..."
@@ -631,8 +636,8 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
-              gap: '12px',
+              gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(230px, 1fr))',
+              gap: isMobile ? '10px' : '12px',
             }}
           >
             {displayedAisles.map((a) => {
@@ -837,8 +842,8 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
-                gap: '12px',
+                gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(200px, 1fr))',
+                gap: isMobile ? '10px' : '12px',
               }}
             >
               {displayedShelves.map((sh) => {

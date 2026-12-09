@@ -194,7 +194,7 @@ export interface InvoiceItem {
   physical_checked_qty: number;
 }
 
-export type OrderChannel = 'SHOPEE' | 'WHATSAPP' | 'MANUAL';
+export type OrderChannel = 'SHOPEE' | 'KYTE' | 'MANUAL';
 export type OrderStatus = 'PENDING' | 'PICKING' | 'CHECKED' | 'DISPATCHED';
 
 export interface Order {
@@ -234,6 +234,7 @@ export type ActionLogType =
   | 'VIEW_LOCATION' 
   | 'SCAN_OUT' 
   | 'INVOICE_IMPORT' 
+  | 'KYTE_IMPORT'
   | 'UNBOX'
   | 'CREATE_PRODUCT';
 

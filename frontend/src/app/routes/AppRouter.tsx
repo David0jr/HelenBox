@@ -22,6 +22,7 @@ import { OrdersPage } from '../../pages/OrdersPage';
 import { TeamPermissionsPage } from '../../pages/TeamPermissionsPage';
 import { SecurityLogsPage } from '../../pages/SecurityLogsPage';
 import { SettingsPage } from '../../pages/SettingsPage';
+import { MobileMenuPage } from '../../pages/MobileMenuPage';
 
 export const AppRouter: React.FC = () => {
   return (
@@ -109,6 +110,9 @@ export const AppRouter: React.FC = () => {
         {/* 11. Configurações */}
         <Route path="/configuracoes" element={<SettingsPage />} />
         <Route path="/settings" element={<Navigate to="/configuracoes" replace />} />
+
+        {/* 12. Menu Mobile (rota real para histórico de navegação passo a passo) */}
+        <Route path="/menu" element={<MobileMenuPage />} />
       </Route>
 
       {/* Fallback route */}

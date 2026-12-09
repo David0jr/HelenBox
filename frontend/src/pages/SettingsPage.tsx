@@ -13,6 +13,7 @@ import type { User } from '../shared/types';
 import { useAuth } from '../features/auth';
 import { useApp } from '../app/context/AppContext';
 import { BackButton } from '../shared/ui/BackButton';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface SettingsPageProps {
   currentUser?: User;
@@ -47,6 +48,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 }) => {
   const { user: authUser, updateUserProfile } = useAuth();
   const appContext = useApp();
+  const { isMobile } = useViewport();
 
   const currentUser: User = propUser || authUser || {
     id: 'user-admin',
@@ -241,21 +243,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         textAlign: 'left',
       }}
     >
-      {/* Header da Página */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        {onGoBack && <BackButton onClick={onGoBack} />}
-        <h1
-          style={{
-            fontSize: '20px',
-            fontWeight: 600,
-            color: 'var(--text-primary)',
-            letterSpacing: '-0.025em',
-            margin: 0,
-          }}
-        >
-          Configurações
-        </h1>
-      </div>
+      {/* Header da Página (oculto no mobile pois a App Bar já mostra Configurações) */}
+      {!isMobile && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          {onGoBack && <BackButton onClick={onGoBack} />}
+          <h1
+            style={{
+              fontSize: '20px',
+              fontWeight: 600,
+              color: 'var(--text-primary)',
+              letterSpacing: '-0.025em',
+              margin: 0,
+            }}
+          >
+            Configurações
+          </h1>
+        </div>
+      )}
 
       {/* Feedback de Sucesso */}
       {saveSuccess && (
@@ -300,21 +304,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-            gap: '20px',
+            gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))',
+            gap: isMobile ? '14px' : '20px',
           }}
         >
           {/* COLUNA 1: PERFIL & SEGURANÇA */}
           <div
             className="card"
             style={{
-              padding: '24px',
-              borderRadius: '16px',
+              padding: isMobile ? '16px' : '24px',
+              borderRadius: isMobile ? '12px' : '16px',
               backgroundColor: 'var(--bg-card)',
               border: '1px solid var(--border-light)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '22px',
+              gap: '20px',
             }}
           >
             {/* Bloco: Foto e Informações de Identificação */}

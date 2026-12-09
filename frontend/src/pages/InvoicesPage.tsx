@@ -26,6 +26,7 @@ import {
 } from '../app/context/AppContext';
 import { parseInvoiceSpreadsheet } from '../shared/lib/xlsxInvoiceParser';
 import { BackButton } from '../shared/ui/BackButton';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface InvoicesPageProps {
   onGoBack?: () => void;
@@ -123,6 +124,7 @@ const StatusTag: React.FC<{
 
 export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onGoBack }) => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const { invoiceId } = useParams<{ invoiceId?: string }>();
   const {
     invoices,
@@ -489,7 +491,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onGoBack }) => {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
               <div style={{ gridColumn: '1 / -1' }}>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Identificação do Container / Invoice
@@ -689,7 +691,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onGoBack }) => {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 2fr', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Código (SKU) *
@@ -1015,18 +1017,21 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onGoBack }) => {
           }}
         >
           {/* Esquerda: Botão Voltar + Pílulas de Status */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <BackButton
-              onClick={() => {
-                setSheetSearchQuery('');
-                setSkuStatusFilter('ALL');
-                setConfirmFeedBanner(null);
-                navigate('/invoices-cn');
-              }}
-              label="Invoices"
-            />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', maxWidth: '100%' }}>
+            {!isMobile && (
+              <BackButton
+                onClick={() => {
+                  setSheetSearchQuery('');
+                  setSkuStatusFilter('ALL');
+                  setConfirmFeedBanner(null);
+                  navigate('/invoices-cn');
+                }}
+                label="Invoices"
+              />
+            )}
 
             <div
+              className="hb-hide-scrollbar"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1035,7 +1040,8 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onGoBack }) => {
                 borderRadius: 'var(--radius-pill)',
                 border: '1px solid var(--border-light)',
                 gap: '2px',
-                flexWrap: 'wrap',
+                overflowX: 'auto',
+                maxWidth: '100%',
               }}
             >
               <button

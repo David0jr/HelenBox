@@ -16,9 +16,14 @@ html, body, #root {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  letter-spacing: -0.011em;
+  letter-spacing: -0.005em;
   font-size: 13.5px;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+button, input, select, textarea, code, pre {
+  font-family: var(--font-sans);
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -90,32 +95,36 @@ h1, h2, h3, h4, h5, h6 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 16px;
+  gap: 8px;
+  min-height: 38px;
+  padding: 9px 18px;
   font-size: 13px;
   font-weight: 600;
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform 0.12s ease, box-shadow var(--transition-fast);
   text-decoration: none;
   font-family: var(--font-sans);
   user-select: none;
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn:active {
-  transform: translateY(1px);
+  transform: scale(0.98);
 }
 
 .btn-primary {
   background: var(--helen-black);
   color: #ffffff;
   border-color: var(--helen-black);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.12);
 }
 
 .btn-primary:hover {
   background: #000000;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.16);
 }
 
 .btn-red {
@@ -129,9 +138,10 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-secondary {
-  background: var(--bg-surface);
+  background: var(--bg-card);
   color: var(--text-primary);
   border-color: var(--border-light);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .btn-secondary:hover {
@@ -161,8 +171,94 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-sm {
-  padding: 6px 12px;
-  font-size: 12px;
+  min-height: 34px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  gap: 6px;
+}
+
+/* Modern Circular Icon & Back Navigation Buttons */
+.hb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform 0.12s ease, box-shadow var(--transition-fast);
+  -webkit-tap-highlight-color: transparent;
+  padding: 0;
+}
+
+.hb-icon-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hover);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.hb-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.hb-back-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 7px 14px 7px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-radius: 9999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.hb-back-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
+  transform: translateX(-2px);
+}
+
+.hb-back-pill:active {
+  transform: scale(0.97);
+}
+
+/* Standardized Mobile Sticky Header & Footer Action Containers */
+.hb-mobile-header {
+  height: 60px;
+  min-height: 60px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-topbar);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.hb-mobile-footer-actions {
+  padding: 16px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.04);
 }
 
 /* Cards & Surfaces - Clean +money style */
@@ -325,6 +421,172 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 /* ==========================================================================
+   Global Responsive System — Desktop (>=1024), Tablet (768-1023), Mobile (<768)
+   ========================================================================== */
+.hb-hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.hb-hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.table-container {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 1023px) {
+  .content-scrollable {
+    padding: 18px 20px 36px;
+    gap: 16px;
+  }
+
+  .topbar {
+    padding: 0 16px !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .app-layout {
+    flex-direction: column;
+    height: 100dvh;
+    width: 100vw;
+  }
+
+  .main-viewport {
+    height: 100dvh;
+    width: 100%;
+  }
+
+  .topbar {
+    height: 60px !important;
+    min-height: 60px !important;
+    padding: 0 16px !important;
+  }
+
+  .content-scrollable {
+    padding: 16px 16px calc(94px + env(safe-area-inset-bottom, 0px)) !important;
+    gap: 16px !important;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form inputs */
+  input[type='text'],
+  input[type='search'],
+  input[type='email'],
+  input[type='password'],
+  input[type='number'],
+  input[type='date'],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Mobile Full-Screen Modal Sheet */
+  .modal-overlay {
+    padding: 0 !important;
+    align-items: flex-end !important;
+  }
+
+  .hb-mobile-fullscreen {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: none !important;
+  }
+
+  .hb-mobile-sheet {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    max-height: 90dvh !important;
+    border-radius: 18px 18px 0 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+  }
+}
+
+/* Mobile Bottom Navigation Bar */
+.mobile-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  background: var(--bg-topbar);
+  border-top: 1px solid var(--border-light);
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: end;
+  box-shadow: 0 -6px 24px rgba(17, 24, 39, 0.06);
+}
+
+.mobile-bottom-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 4px 2px;
+  min-height: 44px;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-bottom-nav-item.active {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.mobile-bottom-nav-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 2px 4px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-bottom-nav-center-fab {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--helen-black);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: -20px;
+  box-shadow: 0 6px 16px rgba(17, 24, 39, 0.25);
+  border: 3px solid var(--bg-topbar);
+  transition: transform var(--transition-fast);
+}
+
+.mobile-bottom-nav-center.active {
+  color: var(--text-primary);
+}
+
+.mobile-bottom-nav-center.active .mobile-bottom-nav-center-fab {
+  background: var(--helen-red);
+}
+
+/* ==========================================================================
    Global Modal System (Centered Float with Frosted Backdrop)
    ========================================================================== */
 .modal-overlay {
@@ -384,6 +646,20 @@ h1, h2, h3, h4, h5, h6 {
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
+  }
+}
+
+/* Mobile Auth & Modal Overrides (placed after global modal rules) */
+@media (max-width: 860px) {
+  .login-left-brand {
+    display: none !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .modal-overlay {
+    padding: 0 !important;
+    align-items: flex-end !important;
   }
 }
 

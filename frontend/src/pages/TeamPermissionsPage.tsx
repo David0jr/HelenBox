@@ -16,6 +16,7 @@ import {
 import type { TeamMember, ModulePermissions, UserRole } from '../shared/types';
 import { useApp } from '../app/context/AppContext';
 import { inviteStorage } from '../shared/lib/inviteStorage';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface TeamPermissionsPageProps {
   teamMembers?: TeamMember[];
@@ -41,6 +42,7 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
   onGoBack,
 }) => {
   const appContext = useApp();
+  const { isMobile } = useViewport();
   const teamMembers = propTeamMembers || appContext.teamMembers;
   const onUpdateMember = propOnUpdateMember || appContext.handleUpdateMember;
   const onAddMember = propOnAddMember || appContext.handleAddMember;
@@ -406,7 +408,7 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
             ENVIAR CONVITE
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: '16px', alignItems: 'flex-start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: '16px', alignItems: 'flex-start' }}>
             {/* Input E-mail Corporativo */}
             <div>
               <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
@@ -827,7 +829,7 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
         }}
       >
         {/* Campo de Busca Redondo */}
-        <div style={{ position: 'relative', flex: '1 1 320px', maxWidth: '420px' }}>
+        <div style={{ position: 'relative', flex: isMobile ? '1 1 100%' : '1 1 320px', maxWidth: isMobile ? '100%' : '420px' }}>
           <input
             type="text"
             placeholder="Buscar colaborador por nome ou e-mail..."
@@ -855,7 +857,7 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
         </div>
 
         {/* Dropdown de Cargos */}
-        <div style={{ position: 'relative', minWidth: '180px' }}>
+        <div style={{ position: 'relative', minWidth: '180px', width: isMobile ? '100%' : 'auto' }}>
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
@@ -889,7 +891,117 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
         </div>
       </div>
 
-      {/* 3. TABELA DE COLABORADORES */}
+      {/* 3. TABELA / CARDS DE COLABORADORES */}
+      {isMobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {filteredMembers.length === 0 ? (
+            <div className="card" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+              Nenhum colaborador encontrado com os filtros selecionados.
+            </div>
+          ) : (
+            filteredMembers.map((member) => {
+              const roleLabel = ROLE_LABELS[member.role] || member.role;
+              const isOwner = member.role === 'ADMIN';
+              return (
+                <div
+                  key={member.id}
+                  className="card"
+                  style={{
+                    padding: '14px',
+                    borderRadius: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div
+                      style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '50%',
+                        overflow: 'hidden',
+                        background: '#111827',
+                        border: '1px solid var(--border-light)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {member.avatar_url ? (
+                        <img src={member.avatar_url} alt={member.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <span style={{ color: '#FFFFFF', fontWeight: 800, fontSize: '13px' }}>
+                          {member.name.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {member.name}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {member.email}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px dashed var(--border-light)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '3px 9px',
+                          borderRadius: 'var(--radius-pill)',
+                          background: 'var(--bg-surface-hover)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-light)',
+                        }}
+                      >
+                        {roleLabel}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          color: member.active ? '#10B981' : 'var(--text-muted)',
+                        }}
+                      >
+                        {member.active ? '● Ativo' : '● Inativo'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => openEditPage(member)}
+                        style={{ padding: '5px 10px', fontSize: '11.5px', borderRadius: 'var(--radius-pill)' }}
+                      >
+                        <Edit2 size={12} />
+                        <span>Editar</span>
+                      </button>
+                      {!isOwner && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => setDeletingMember(member)}
+                          style={{ width: '30px', height: '30px', padding: 0, color: 'var(--color-danger)' }}
+                          title="Remover colaborador"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
       <div
         className="card"
         style={{
@@ -1079,6 +1191,7 @@ export const TeamPermissionsPage: React.FC<TeamPermissionsPageProps> = ({
           </table>
         </div>
       </div>
+      )}
 
       {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
       {deletingMember && (

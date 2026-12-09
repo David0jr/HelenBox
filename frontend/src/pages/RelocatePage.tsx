@@ -20,6 +20,7 @@ import { BackButton } from '../shared/ui/BackButton';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
 import { TAB_ROUTE_MAP } from '../widgets/Sidebar/Sidebar';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface RelocatePageProps {
   products?: (Product & { variants: ProductVariant[] })[];
@@ -38,6 +39,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
 }) => {
   const navigate = useNavigate();
   const appContext = useApp();
+  const { isMobile, isCompact } = useViewport();
 
   const products = propProducts || appContext.products;
   const warehouses = propWarehouses || appContext.warehouses;
@@ -216,10 +218,12 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
-          <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.025em' }}>
-            Realocar Carga
-          </h1>
+          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
+          {!isMobile && (
+            <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.025em' }}>
+              Realocar Carga
+            </h1>
+          )}
         </div>
 
         <button
@@ -263,10 +267,10 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
         </div>
       )}
 
-      {/* 2. LAYOUT PRINCIPAL (2 COLUNAS) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(320px, 1fr)', gap: '18px' }}>
+      {/* 2. LAYOUT PRINCIPAL (2 COLUNAS Desktop, 1 COLUNA Tablet/Mobile) */}
+      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.4fr) minmax(320px, 1fr)', gap: isMobile ? '14px' : '18px' }}>
         {/* Formulário Principal de Transferência */}
-        <div className="card" style={{ padding: '24px', borderRadius: '16px', background: 'var(--bg-card)' }}>
+        <div className="card" style={{ padding: isMobile ? '16px' : '24px', borderRadius: isMobile ? '12px' : '16px', background: 'var(--bg-card)' }}>
           <form onSubmit={handleConfirmRelocate} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
             {/* 1. Buscar / Digitar Código ou Nome do Produto */}
             <div ref={searchContainerRef} style={{ position: 'relative' }}>

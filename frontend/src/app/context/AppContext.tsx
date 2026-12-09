@@ -21,6 +21,40 @@ import {
   INITIAL_INVOICES,
 } from '../../shared/mockData';
 import { useAuth } from '../../features/auth';
+import { loadKyteCatalogProducts, mergeCatalogWithKyte } from '../../shared/lib/kyteCatalogLoader';
+
+interface ProductsDeltaStorage {
+  added: (Product & { variants: ProductVariant[] })[];
+  updatedById: Record<string, Product & { variants: ProductVariant[] }>;
+  deletedIds: string[];
+}
+
+const PRODUCTS_DELTA_KEY = 'helenbox_products_delta_v5';
+
+const readProductsDelta = (): ProductsDeltaStorage => {
+  try {
+    const raw = localStorage.getItem(PRODUCTS_DELTA_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        added: Array.isArray(parsed.added) ? parsed.added : [],
+        updatedById: parsed.updatedById && typeof parsed.updatedById === 'object' ? parsed.updatedById : {},
+        deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { added: [], updatedById: {}, deletedIds: [] };
+};
+
+const writeProductsDelta = (delta: ProductsDeltaStorage) => {
+  try {
+    localStorage.setItem(PRODUCTS_DELTA_KEY, JSON.stringify(delta));
+  } catch {
+    // ignore storage quota errors
+  }
+};
 
 export interface InvoiceImportProcessResult {
   matchedCount: number;
@@ -355,29 +389,25 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setStorageShelves((prev) => prev.filter((s) => s.id !== shelfId));
   };
 
-  // Products Store with full persistence for Create, Update & Delete
+  // Products Store: INITIAL_PRODUCTS + full Kyte catalog (3,040 items) + lightweight localStorage delta
   const [products, setProducts] = useState<(Product & { variants: ProductVariant[] })[]>(() => {
-    try {
-      const saved = localStorage.getItem('helenbox_products_v4');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return INITIAL_PRODUCTS;
+    const delta = readProductsDelta();
+    const deletedSet = new Set(delta.deletedIds);
+    return mergeCatalogWithKyte([...delta.added, ...INITIAL_PRODUCTS], [], deletedSet, delta.updatedById);
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('helenbox_products_v4', JSON.stringify(products));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [products]);
+    let active = true;
+    loadKyteCatalogProducts().then((kyteProducts) => {
+      if (!active || kyteProducts.length === 0) return;
+      const delta = readProductsDelta();
+      const deletedSet = new Set(delta.deletedIds);
+      setProducts((prev) => mergeCatalogWithKyte(prev, kyteProducts, deletedSet, delta.updatedById));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Invoices state with persistence
   const [invoices, setInvoices] = useState<SupplierInvoice[]>(() => {
@@ -456,6 +486,10 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       : newProd;
 
     setProducts((prev) => [productToSave, ...prev]);
+    const delta = readProductsDelta();
+    delta.added = [productToSave, ...delta.added.filter((p) => p.id !== productToSave.id)];
+    delta.deletedIds = delta.deletedIds.filter((id) => id !== productToSave.id);
+    writeProductsDelta(delta);
 
     const candidateSkus = new Set(
       [
@@ -524,6 +558,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     setProducts((prev) => prev.map((p) => (p.id === normalizedProd.id ? normalizedProd : p)));
+    const delta = readProductsDelta();
+    delta.updatedById[normalizedProd.id] = normalizedProd;
+    writeProductsDelta(delta);
 
     setLogs((prev) => [
       {
@@ -541,6 +578,11 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const deleteProduct = (productId: string) => {
     const target = products.find((p) => p.id === productId);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    const delta = readProductsDelta();
+    delta.added = delta.added.filter((p) => p.id !== productId);
+    delete delta.updatedById[productId];
+    if (!delta.deletedIds.includes(productId)) delta.deletedIds.push(productId);
+    writeProductsDelta(delta);
 
     if (target) {
       setLogs((prev) => [

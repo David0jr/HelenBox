@@ -1,16 +1,20 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 
 interface BackButtonProps {
   onClick?: () => void;
   label?: string;
+  variant?: 'pill' | 'icon';
+  ariaLabel?: string;
   style?: React.CSSProperties;
 }
 
 export const BackButton: React.FC<BackButtonProps> = ({
   onClick,
   label = 'Voltar',
+  variant = 'pill',
+  ariaLabel = 'Voltar',
   style,
 }) => {
   const navigate = useNavigate();
@@ -23,43 +27,35 @@ export const BackButton: React.FC<BackButtonProps> = ({
     }
   };
 
+  if (variant === 'icon') {
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        aria-label={ariaLabel}
+        title={ariaLabel}
+        className="hb-icon-btn"
+        style={{
+          width: '38px',
+          height: '38px',
+          flexShrink: 0,
+          ...style,
+        }}
+      >
+        <ChevronLeft size={20} strokeWidth={2.2} style={{ marginLeft: '-1px' }} />
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
       onClick={handleClick}
       title="Voltar à tela anterior"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '6px 14px',
-        fontSize: '12.5px',
-        fontWeight: 600,
-        color: 'var(--text-secondary)',
-        borderRadius: 'var(--radius-pill, 9999px)',
-        border: '1px solid var(--border-light)',
-        background: 'var(--bg-surface, #ffffff)',
-        boxShadow: 'none',
-        cursor: 'pointer',
-        transition: 'all var(--transition-fast, 0.15s ease)',
-        flexShrink: 0,
-        lineHeight: 1,
-        ...style,
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.color = 'var(--text-primary)';
-        e.currentTarget.style.borderColor = 'var(--border-medium)';
-        e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover, var(--bg-surface))';
-        e.currentTarget.style.transform = 'translateX(-2px)';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.color = 'var(--text-secondary)';
-        e.currentTarget.style.borderColor = 'var(--border-light)';
-        e.currentTarget.style.backgroundColor = 'var(--bg-surface, #ffffff)';
-        e.currentTarget.style.transform = 'none';
-      }}
+      className="hb-back-pill"
+      style={style}
     >
-      <ArrowLeft size={14} />
+      <ChevronLeft size={16} strokeWidth={2.2} style={{ marginLeft: '-2px' }} />
       <span>{label}</span>
     </button>
   );

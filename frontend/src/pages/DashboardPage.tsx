@@ -7,7 +7,7 @@ import {
   ArrowRightLeft,
   ArrowRight,
   ExternalLink,
-  Smartphone,
+  Receipt,
   Truck,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -15,6 +15,7 @@ import type { Product, ProductVariant, Order, ActionAuditLog } from '../shared/t
 import type { NavTab } from '../widgets/Sidebar/Sidebar';
 import { TAB_ROUTE_MAP } from '../widgets/Sidebar/Sidebar';
 import { useApp } from '../app/context/AppContext';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface DashboardPageProps {
   products?: (Product & { variants: ProductVariant[] })[];
@@ -33,6 +34,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const navigate = useNavigate();
   const appContext = useApp();
+  const { isMobile, isTablet, isCompact } = useViewport();
 
   const products = propProducts || appContext.products;
   const orders = propOrders || appContext.orders;
@@ -53,7 +55,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       appContext.openRelocateModal();
     }
   };
-  const [orderChannelFilter, setOrderChannelFilter] = useState<'ALL' | 'SHOPEE' | 'WHATSAPP'>('ALL');
+  const [orderChannelFilter, setOrderChannelFilter] = useState<'ALL' | 'SHOPEE' | 'KYTE'>('ALL');
   const [logFilter, setLogFilter] = useState<'TODAS' | 'ENTRADAS' | 'SAIDAS'>('TODAS');
 
   // Aggregates
@@ -78,18 +80,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
-      {/* 1. Executive Hero Card Banner (Exact structure of user's reference system) */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '22px' }}>
+      {/* 1. Executive Hero Card Banner */}
       <div
         className="card"
         style={{
-          padding: '24px 28px',
+          padding: isMobile ? '18px' : '24px 28px',
           background: 'var(--bg-card)',
-          borderRadius: 'var(--radius-card)',
+          borderRadius: isMobile ? '16px' : 'var(--radius-card)',
           border: '1px solid var(--border-light)',
           display: 'flex',
           flexDirection: 'column',
-          gap: '20px',
+          gap: isMobile ? '16px' : '20px',
         }}
       >
         {/* Top Row: Greeting & Timeframe Toggle */}
@@ -132,91 +134,107 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: isMobile ? 'column' : 'row',
+            alignItems: isMobile ? 'stretch' : 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '24px',
+            gap: isMobile ? '14px' : '24px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '32px', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: isMobile ? 'grid' : 'flex',
+              gridTemplateColumns: isMobile ? '1fr 1fr' : undefined,
+              alignItems: 'center',
+              gap: isMobile ? '12px' : '32px',
+              flexWrap: 'wrap',
+            }}
+          >
             {/* Metric 1: Estoque Consolidado */}
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
-                  fontSize: '11px',
+                  fontSize: isMobile ? '10px' : '11px',
                   fontWeight: 700,
                   color: 'var(--text-muted)',
-                  letterSpacing: '0.6px',
+                  letterSpacing: '0.5px',
                   textTransform: 'uppercase',
                 }}
               >
-                <span>📦 ESTOQUE CONSOLIDADO</span>
+                <span>ESTOQUE TOTAL</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px' }}>
                 <span
                   style={{
-                    fontSize: '32px',
+                    fontSize: isMobile ? '22px' : '32px',
                     fontWeight: 800,
-                    letterSpacing: '-0.8px',
+                    letterSpacing: '-0.6px',
                     color: 'var(--text-primary)',
                     fontFamily: 'var(--font-sans)',
+                    lineHeight: 1.15,
                   }}
                 >
-                  {totalUnits.toLocaleString('pt-BR')} un
+                  {totalUnits.toLocaleString('pt-BR')} <span style={{ fontSize: isMobile ? '13px' : '18px', fontWeight: 600, color: 'var(--text-secondary)' }}>un</span>
                 </span>
               </div>
             </div>
 
-            {/* Vertical Divider */}
-            <div style={{ width: '1px', height: '40px', backgroundColor: 'var(--border-light)' }} />
+            {/* Vertical Divider (desktop/tablet only) */}
+            {!isMobile && (
+              <div style={{ width: '1px', height: '40px', backgroundColor: 'var(--border-light)' }} />
+            )}
 
             {/* Metric 2: Caixas Master */}
-            <div>
+            <div style={{ minWidth: 0, paddingLeft: isMobile ? '12px' : 0, borderLeft: isMobile ? '1px solid var(--border-light)' : 'none' }}>
               <div
                 style={{
-                  fontSize: '11px',
+                  fontSize: isMobile ? '10px' : '11px',
                   fontWeight: 700,
                   color: 'var(--text-muted)',
-                  letterSpacing: '0.6px',
+                  letterSpacing: '0.5px',
                   textTransform: 'uppercase',
                 }}
               >
-                CAIXAS MASTER (CXM)
+                CAIXAS MASTER
               </div>
               <div style={{ marginTop: '4px' }}>
                 <span
                   style={{
-                    fontSize: '32px',
+                    fontSize: isMobile ? '22px' : '32px',
                     fontWeight: 800,
-                    letterSpacing: '-0.8px',
+                    letterSpacing: '-0.6px',
                     color: 'var(--text-primary)',
                     fontFamily: 'var(--font-sans)',
+                    lineHeight: 1.15,
                   }}
                 >
-                  {masterBoxesCount} CXM
+                  {masterBoxesCount} <span style={{ fontSize: isMobile ? '13px' : '18px', fontWeight: 600, color: 'var(--text-secondary)' }}>CXM</span>
                 </span>
               </div>
             </div>
           </div>
 
           {/* Action Buttons: Pill-shaped executive action */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: isMobile ? '100%' : 'auto', marginTop: isMobile ? '2px' : 0 }}>
             <button
               type="button"
               onClick={onOpenRelocate}
               className="btn btn-secondary"
               style={{
-                padding: '9px 16px',
+                flex: isMobile ? 1 : 'initial',
+                minHeight: isMobile ? '44px' : '38px',
+                justifyContent: 'center',
+                padding: isMobile ? '0 16px' : '9px 18px',
                 borderRadius: 'var(--radius-pill)',
-                fontSize: '12.5px',
+                fontSize: '13px',
                 fontWeight: 600,
               }}
             >
               <ArrowRightLeft size={14} />
-              <span>Realocar Carga</span>
+              <span>{isMobile ? 'Realocar' : 'Realocar Carga'}</span>
             </button>
 
             <button
@@ -224,13 +242,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               onClick={() => onNavigate('orders')}
               className="btn btn-primary"
               style={{
-                padding: '9px 18px',
+                flex: isMobile ? 1 : 'initial',
+                minHeight: isMobile ? '44px' : '38px',
+                justifyContent: 'center',
+                padding: isMobile ? '0 16px' : '9px 20px',
                 borderRadius: 'var(--radius-pill)',
-                fontSize: '12.5px',
+                fontSize: '13px',
                 fontWeight: 600,
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '7px',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
               }}
             >
@@ -241,15 +262,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       </div>
 
-      {/* 2. Operational KPI Cards (Executive & Refined, clean metrics without clutter) */}
+      {/* 2. Operational KPI Cards (2x2 on Mobile & Tablet, 4 cols on Desktop) */}
       <div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: isMobile || isTablet
+              ? 'repeat(2, minmax(0, 1fr))'
+              : 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: isMobile ? '10px' : '16px',
+          }}
+        >
           {/* Card 1: Total SKUs */}
-          <div className="card" style={{ padding: '20px 22px' }}>
+          <div className="card" style={{ padding: isMobile ? '14px' : '20px 22px' }}>
             <div
               style={{
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 borderRadius: '8px',
                 backgroundColor: 'var(--bg-surface-hover)',
                 border: '1px solid var(--border-light)',
@@ -257,25 +286,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--text-secondary)',
-                marginBottom: '12px',
+                marginBottom: isMobile ? '8px' : '12px',
               }}
             >
-              <Package size={16} />
+              <Package size={15} />
             </div>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              PRODUTOS CADASTRADOS
+            <div style={{ fontSize: isMobile ? '10px' : '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              {isMobile ? 'PRODUTOS' : 'PRODUTOS CADASTRADOS'}
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
-              {products.length} <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>SKUs</span>
+            <div style={{ fontSize: isMobile ? '20px' : '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
+              {products.length} <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>SKUs</span>
             </div>
           </div>
 
           {/* Card 2: Caixas Master */}
-          <div className="card" style={{ padding: '20px 22px' }}>
+          <div className="card" style={{ padding: isMobile ? '14px' : '20px 22px' }}>
             <div
               style={{
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 borderRadius: '8px',
                 backgroundColor: 'var(--bg-surface-hover)',
                 border: '1px solid var(--border-light)',
@@ -283,25 +312,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--text-secondary)',
-                marginBottom: '12px',
+                marginBottom: isMobile ? '8px' : '12px',
               }}
             >
-              <Layers size={16} />
+              <Layers size={15} />
             </div>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              CAIXAS MASTER (CXM)
+            <div style={{ fontSize: isMobile ? '10px' : '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              CAIXAS MASTER
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
-              {masterBoxesCount} <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>caixas</span>
+            <div style={{ fontSize: isMobile ? '20px' : '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
+              {masterBoxesCount} <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>caixas</span>
             </div>
           </div>
 
           {/* Card 3: FEFO Priority */}
-          <div className="card" style={{ padding: '20px 22px' }}>
+          <div className="card" style={{ padding: isMobile ? '14px' : '20px 22px' }}>
             <div
               style={{
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 borderRadius: '8px',
                 backgroundColor: 'var(--bg-surface-hover)',
                 border: '1px solid var(--border-light)',
@@ -309,25 +338,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--text-secondary)',
-                marginBottom: '12px',
+                marginBottom: isMobile ? '8px' : '12px',
               }}
             >
-              <Clock size={16} />
+              <Clock size={15} />
             </div>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              PRIORIDADE FEFO (VALIDADE)
+            <div style={{ fontSize: isMobile ? '10px' : '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              {isMobile ? 'ALERTA FEFO' : 'PRIORIDADE FEFO (VALIDADE)'}
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
-              2 <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>lotes</span>
+            <div style={{ fontSize: isMobile ? '20px' : '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
+              2 <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>lotes</span>
             </div>
           </div>
 
           {/* Card 4: Pedidos Pendentes */}
-          <div className="card" style={{ padding: '20px 22px' }}>
+          <div className="card" style={{ padding: isMobile ? '14px' : '20px 22px' }}>
             <div
               style={{
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 borderRadius: '8px',
                 backgroundColor: 'var(--bg-surface-hover)',
                 border: '1px solid var(--border-light)',
@@ -335,25 +364,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--text-secondary)',
-                marginBottom: '12px',
+                marginBottom: isMobile ? '8px' : '12px',
               }}
             >
-              <ShoppingBag size={16} />
+              <ShoppingBag size={15} />
             </div>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              EXPEDIÇÃO MULTICANAL
+            <div style={{ fontSize: isMobile ? '10px' : '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              {isMobile ? 'EM FILA' : 'EXPEDIÇÃO MULTICANAL'}
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
-              {pendingOrders.length} <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)' }}>pedidos</span>
+            <div style={{ fontSize: isMobile ? '20px' : '26px', fontWeight: 800, marginTop: '4px', color: 'var(--text-primary)', letterSpacing: '-0.5px' }}>
+              {pendingOrders.length} <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>pedidos</span>
             </div>
           </div>
         </div>
       </div>
 
       {/* 3. Two Columns: Fila de Pedidos para Bipagem + Movimentações Recentes */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '20px' }}>
-        {/* Left: Fila de Pedidos Multicanal (High Utility, Actionable) */}
-        <div className="card" style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1.25fr 1fr', gap: isMobile ? '14px' : '20px' }}>
+        {/* Left: Fila de Pedidos Multicanal */}
+        <div className="card" style={{ padding: isMobile ? '16px' : '22px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Header & Filter Tabs */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
             <div>
@@ -408,19 +437,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOrderChannelFilter('WHATSAPP')}
+                  onClick={() => setOrderChannelFilter('KYTE')}
                   style={{
                     padding: '3px 9px',
                     fontSize: '11px',
-                    fontWeight: orderChannelFilter === 'WHATSAPP' ? 700 : 500,
+                    fontWeight: orderChannelFilter === 'KYTE' ? 700 : 500,
                     borderRadius: 'var(--radius-pill)',
                     border: 'none',
-                    background: orderChannelFilter === 'WHATSAPP' ? 'var(--helen-black)' : 'transparent',
-                    color: orderChannelFilter === 'WHATSAPP' ? '#FFFFFF' : 'var(--text-secondary)',
+                    background: orderChannelFilter === 'KYTE' ? 'var(--helen-black)' : 'transparent',
+                    color: orderChannelFilter === 'KYTE' ? '#FFFFFF' : 'var(--text-secondary)',
                     cursor: 'pointer',
                   }}
                 >
-                  WhatsApp
+                  Kyte
                 </button>
               </div>
 
@@ -474,8 +503,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         flexShrink: 0,
                       }}
                     >
-                      {isShopee ? <Truck size={12} color="var(--text-muted)" /> : <Smartphone size={12} color="var(--text-muted)" />}
-                      <span>{isShopee ? 'Shopee' : 'WhatsApp'}</span>
+                      {isShopee ? <Truck size={12} color="var(--text-muted)" /> : <Receipt size={12} color="var(--text-muted)" />}
+                      <span>{isShopee ? 'Shopee' : 'Kyte'}</span>
                     </span>
 
                     <span
@@ -505,7 +534,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
 
         {/* Right: Movimentações Recentes & Auditoria (Clean timeline matching reference) */}
-        <div className="card" style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div className="card" style={{ padding: isMobile ? '16px' : '22px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Header & Filter Pills */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <h2 style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '-0.3px', color: 'var(--text-primary)' }}>

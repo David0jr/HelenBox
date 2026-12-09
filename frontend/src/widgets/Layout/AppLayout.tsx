@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Sidebar } from '../Sidebar/Sidebar';
 import { Topbar } from '../Topbar/Topbar';
+import { MobileBottomNav } from '../MobileNav/MobileBottomNav';
 import { QuickRelocateModal } from '../../features/relocate-stock/QuickRelocateModal';
 import { BarcodeThermalLabelModal } from '../../shared/ui/BarcodeThermalLabelModal';
 import { ProductDetailModal } from '../../shared/ui/ProductDetailModal';
 import { useApp } from '../../app/context/AppContext';
+import { useViewport } from '../../shared/hooks/useViewport';
 
 export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isMobile, isTablet, isDesktop } = useViewport();
   const {
     theme,
     toggleTheme,
@@ -30,6 +34,14 @@ export const AppLayout: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('helenbox_sidebar_collapsed') === 'true';
   });
+  const [isTabletDrawerOpen, setIsTabletDrawerOpen] = useState(false);
+  const mainContentRef = useRef<HTMLElement>(null);
+
+  // Fecha gaveta do tablet e reseta scroll ao trocar de tela
+  useEffect(() => {
+    setIsTabletDrawerOpen(false);
+    mainContentRef.current?.scrollTo({ top: 0 });
+  }, [location.pathname]);
 
   const handleToggleSidebar = () => {
     setIsSidebarCollapsed((prev) => {
@@ -41,16 +53,51 @@ export const AppLayout: React.FC = () => {
 
   return (
     <div className="app-layout">
-      {/* Collapsible Left Sidebar */}
-      <Sidebar
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={handleToggleSidebar}
-        onAddNewProduct={() => navigate('/produtos/novo')}
-      />
+      {/* Desktop: Collapsible Left Sidebar */}
+      {isDesktop && (
+        <Sidebar
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={handleToggleSidebar}
+          onAddNewProduct={() => navigate('/produtos/novo')}
+        />
+      )}
+
+      {/* Tablet: Slide-over Drawer Sidebar */}
+      {isTablet && isTabletDrawerOpen && (
+        <div
+          onClick={() => setIsTabletDrawerOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
+            backdropFilter: 'blur(2px)',
+            zIndex: 1015,
+            display: 'flex',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              height: '100%',
+              display: 'flex',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.25)',
+            }}
+          >
+            <Sidebar
+              isCollapsed={false}
+              onToggleCollapse={() => setIsTabletDrawerOpen(false)}
+              onAddNewProduct={() => {
+                setIsTabletDrawerOpen(false);
+                navigate('/produtos/novo');
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Main Viewport */}
       <div className="main-viewport">
-        {/* Topbar Navigation */}
+        {/* Topbar / Mobile App Bar */}
         <Topbar
           products={products}
           onSelectProduct={(product, variant) => {
@@ -59,13 +106,17 @@ export const AppLayout: React.FC = () => {
           theme={theme}
           onToggleTheme={toggleTheme}
           onNavigateToSettings={() => navigate('/configuracoes')}
+          onOpenTabletDrawer={() => setIsTabletDrawerOpen(true)}
         />
 
         {/* Content Area rendering individual page routes */}
-        <main className="content-scrollable">
+        <main ref={mainContentRef} className="content-scrollable">
           <Outlet />
         </main>
       </div>
+
+      {/* Mobile: Native App Bottom Navigation */}
+      {isMobile && <MobileBottomNav />}
 
       {/* Product Details / Specifications Modal (padrão de especificações) */}
       <ProductDetailModal

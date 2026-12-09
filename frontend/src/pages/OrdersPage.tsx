@@ -10,18 +10,14 @@ import {
   PackageCheck,
   User as UserIcon,
   X,
-  Phone,
-  MapPin,
-  FileText,
-  Clock,
-  MessageCircle,
   ShieldAlert,
-  AlertTriangle,
+  Receipt,
 } from 'lucide-react';
 import type { Order, OrderStatus } from '../shared/types';
-import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
-import { UomBadge, StatusPill } from '../shared/ui/Badge';
+import { UomBadge } from '../shared/ui/Badge';
 import { BackButton } from '../shared/ui/BackButton';
+import { KyteImportModal } from '../features/kyte-import/KyteImportModal';
+import { useViewport } from '../shared/hooks/useViewport';
 
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
@@ -77,12 +73,15 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const navigate = useNavigate();
   const appContext = useApp();
   const { user: currentUser } = useAuth();
+  const { isMobile, isTablet } = useViewport();
   const orders = propOrders || appContext.orders;
 
   const isAdmin = currentUser?.role === 'ADMIN';
 
-  const [selectedChannel, setSelectedChannel] = useState<'SHOPEE' | 'WHATSAPP' | 'ALL'>('SHOPEE');
+  const [selectedChannel, setSelectedChannel] = useState<'SHOPEE' | 'KYTE' | 'ALL'>('ALL');
+  const [mobileActiveStatus, setMobileActiveStatus] = useState<OrderStatus>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isKyteModalOpen, setIsKyteModalOpen] = useState(false);
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<OrderStatus | null>(null);
   const [selectedOrderModalId, setSelectedOrderModalId] = useState<string | null>(null);
@@ -247,7 +246,36 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   };
 
   const shopeeCount = useMemo(() => orders.filter((o) => o.channel === 'SHOPEE').length, [orders]);
-  const whatsappCount = useMemo(() => orders.filter((o) => o.channel === 'WHATSAPP').length, [orders]);
+  const kyteCount = useMemo(() => orders.filter((o) => o.channel === 'KYTE').length, [orders]);
+
+  const handleImportKyteOrders = (newOrders: Order[], sourceLabel: string) => {
+    if (!appContext.setOrders || newOrders.length === 0) return;
+
+    appContext.setOrders((prev) => [...newOrders, ...prev]);
+
+    if (appContext.setLogs) {
+      appContext.setLogs((prev) => [
+        {
+          id: `log-kyte-${Date.now()}`,
+          user_name: currentUser?.name || 'Operador',
+          action_type: 'KYTE_IMPORT',
+          target_id: newOrders[0].order_number,
+          location: 'Esteira Kyte',
+          details: `Importou ${sourceLabel} (${newOrders.reduce((acc, o) => acc + o.items.length, 0)} linhas de produto)`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+
+    setSelectedChannel('KYTE');
+    setSuccessToast(
+      newOrders.length === 1
+        ? `Pedido ${newOrders[0].order_number} (${newOrders[0].customer_name}) adicionado à esteira.`
+        : `${newOrders.length} pedidos do Kyte adicionados à esteira.`
+    );
+    setTimeout(() => setSuccessToast(null), 4500);
+  };
 
   // Filtered and FIFO sorted orders (menor horário no topo)
   const filteredOrders = useMemo(() => {
@@ -311,32 +339,36 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         </div>
       )}
 
-      {/* Clean Single-Row Top Bar: Channel Pill Tabs + Search */}
+      {/* Clean Top Bar: Channel Pill Tabs + Search + Kyte Import */}
       <div
         className="card"
         style={{
-          padding: '16px 20px',
+          padding: isMobile ? '16px' : isTablet ? '16px 18px' : '16px 20px',
           display: 'flex',
-          flexWrap: 'nowrap',
-          alignItems: 'center',
+          flexDirection: isMobile ? 'column' : 'row',
+          flexWrap: isMobile ? 'nowrap' : isTablet ? 'wrap' : 'nowrap',
+          alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: '12px',
-          borderRadius: '16px',
+          gap: isMobile ? '12px' : '12px',
+          borderRadius: isMobile ? '14px' : '16px',
         }}
       >
-        {/* Left: Channel Selector Pills */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
+        {/* Left: Channel Selector Pills (+ compact Kyte button on mobile) */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexShrink: 0, minWidth: 0 }}>
+          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
 
           <div
+            className="hb-hide-scrollbar"
             style={{
               display: 'flex',
               alignItems: 'center',
               background: 'var(--bg-surface-hover)',
-              padding: '4px',
+              padding: '3px',
               borderRadius: 'var(--radius-pill)',
               border: '1px solid var(--border-light)',
               gap: '2px',
+              overflowX: 'auto',
+              maxWidth: '100%',
             }}
           >
             <button
@@ -345,9 +377,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '7px 16px',
-                fontSize: '13px',
+                gap: '5px',
+                padding: isMobile ? '6px 11px' : '7px 16px',
+                fontSize: isMobile ? '12px' : '13px',
                 fontWeight: selectedChannel === 'SHOPEE' ? 700 : 500,
                 borderRadius: 'var(--radius-pill)',
                 border: 'none',
@@ -360,30 +392,30 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             >
               <span
                 style={{
-                  width: '6.5px',
-                  height: '6.5px',
+                  width: '6px',
+                  height: '6px',
                   borderRadius: '50%',
                   backgroundColor: '#EE4D2D',
                 }}
               />
               <span>Shopee</span>
-              <span style={{ opacity: 0.7, fontSize: '12px' }}>{shopeeCount}</span>
+              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{shopeeCount}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedChannel('WHATSAPP')}
+              onClick={() => setSelectedChannel('KYTE')}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '7px 16px',
-                fontSize: '13px',
-                fontWeight: selectedChannel === 'WHATSAPP' ? 700 : 500,
+                gap: '5px',
+                padding: isMobile ? '6px 11px' : '7px 16px',
+                fontSize: isMobile ? '12px' : '13px',
+                fontWeight: selectedChannel === 'KYTE' ? 700 : 500,
                 borderRadius: 'var(--radius-pill)',
                 border: 'none',
-                background: selectedChannel === 'WHATSAPP' ? 'var(--helen-black)' : 'transparent',
-                color: selectedChannel === 'WHATSAPP' ? '#FFFFFF' : 'var(--text-secondary)',
+                background: selectedChannel === 'KYTE' ? 'var(--helen-black)' : 'transparent',
+                color: selectedChannel === 'KYTE' ? '#FFFFFF' : 'var(--text-secondary)',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
                 transition: 'all var(--transition-fast)',
@@ -391,14 +423,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             >
               <span
                 style={{
-                  width: '6.5px',
-                  height: '6.5px',
+                  width: '6px',
+                  height: '6px',
                   borderRadius: '50%',
-                  backgroundColor: '#25D366',
+                  backgroundColor: '#10B981',
                 }}
               />
-              <span>WhatsApp</span>
-              <span style={{ opacity: 0.7, fontSize: '12px' }}>{whatsappCount}</span>
+              <span>Kyte</span>
+              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{kyteCount}</span>
             </button>
 
             <button
@@ -407,9 +439,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '7px 16px',
-                fontSize: '13px',
+                gap: '5px',
+                padding: isMobile ? '6px 11px' : '7px 16px',
+                fontSize: isMobile ? '12px' : '13px',
                 fontWeight: selectedChannel === 'ALL' ? 700 : 500,
                 borderRadius: 'var(--radius-pill)',
                 border: 'none',
@@ -421,19 +453,50 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               }}
             >
               <span>Todos</span>
-              <span style={{ opacity: 0.7, fontSize: '12px' }}>{orders.length}</span>
+              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{orders.length}</span>
             </button>
           </div>
+
+          {isMobile && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setIsKyteModalOpen(true)}
+              style={{
+                minHeight: '38px',
+                padding: '0 14px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Receipt size={13} />
+              <span>+ Kyte</span>
+            </button>
+          )}
         </div>
 
         {/* Right: Operator Filter & Search */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flex: '1 1 auto', minWidth: 0, gap: '8px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: isMobile ? 'stretch' : 'flex-end',
+            flex: '1 1 auto',
+            minWidth: 0,
+            gap: '8px',
+            flexWrap: isMobile || isTablet ? 'wrap' : 'nowrap',
+          }}
+        >
           {/* Operator Filter Selector */}
-          <div style={{ position: 'relative', flexShrink: 0 }}>
+          <div style={{ position: 'relative', flex: isMobile ? '1 1 140px' : '0 0 auto' }}>
             <select
               value={selectedOperator}
               onChange={(e) => setSelectedOperator(e.target.value)}
               style={{
+                width: isMobile ? '100%' : 'auto',
                 height: '38px',
                 padding: '0 14px 0 32px',
                 borderRadius: 'var(--radius-pill)',
@@ -447,13 +510,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               }}
               title="Filtrar por operador responsável"
             >
-              <option value="ALL">Todos os Operadores</option>
+              <option value="ALL">Operadores</option>
               {availableOperators.map((op) => (
                 <option key={op.id} value={op.name}>
                   {op.name}
                 </option>
               ))}
-              <option value="UNASSIGNED">Sem Operador Atribuído</option>
+              <option value="UNASSIGNED">Sem Operador</option>
             </select>
             <UserIcon
               size={13}
@@ -463,7 +526,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           </div>
 
           {/* Minimal Pill Search */}
-          <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: '300px', minWidth: '150px' }}>
+          <div style={{ position: 'relative', flex: isMobile ? '1 1 160px' : '1 1 200px', maxWidth: isMobile ? '100%' : '300px', minWidth: '140px' }}>
             <input
               type="text"
               placeholder="Buscar pedido ou cliente..."
@@ -487,21 +550,106 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)' }}
             />
           </div>
+
+          {!isMobile && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setIsKyteModalOpen(true)}
+              style={{
+                height: '38px',
+                padding: '0 16px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Receipt size={14} />
+              <span>Importar Kyte</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Clean Kanban Columns */}
+      {/* Mobile Status Tabs (replaces 4-column horizontal Kanban on phones) */}
+      {isMobile && (
+        <div
+          className="hb-hide-scrollbar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            overflowX: 'auto',
+            paddingBottom: '2px',
+          }}
+        >
+          {KANBAN_COLUMNS.map((col) => {
+            const count = filteredOrders.filter((o) => o.status === col.status).length;
+            const active = mobileActiveStatus === col.status;
+            const shortTitle = col.status === 'PICKING' ? 'Separação' : col.title;
+            return (
+              <button
+                key={col.status}
+                type="button"
+                onClick={() => setMobileActiveStatus(col.status)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 14px',
+                  borderRadius: 'var(--radius-pill)',
+                  border: active ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
+                  background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                  color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                  fontSize: '12.5px',
+                  fontWeight: active ? 700 : 500,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                <span
+                  style={{
+                    width: '6px',
+                    height: '6px',
+                    borderRadius: '50%',
+                    backgroundColor: col.dotColor,
+                  }}
+                />
+                <span>{shortTitle}</span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    opacity: active ? 0.85 : 0.7,
+                  }}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Clean Kanban Columns (Desktop 4 cols, Tablet 2 cols, Mobile 1 active status list) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(250px, 1fr))',
-          gap: '14px',
-          overflowX: 'auto',
+          gridTemplateColumns: isMobile
+            ? '1fr'
+            : isTablet
+            ? 'repeat(2, minmax(0, 1fr))'
+            : 'repeat(4, minmax(250px, 1fr))',
+          gap: isMobile ? '10px' : '14px',
+          overflowX: isMobile || isTablet ? 'visible' : 'auto',
           paddingBottom: '8px',
           alignItems: 'flex-start',
         }}
       >
-        {KANBAN_COLUMNS.map((col) => {
+        {KANBAN_COLUMNS.filter((col) => !isMobile || col.status === mobileActiveStatus).map((col) => {
           const colOrders = filteredOrders.filter((o) => o.status === col.status);
           const isDragOver = dragOverCol === col.status;
 
@@ -522,18 +670,19 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 }
               }}
               style={{
-                background: isDragOver ? 'var(--bg-surface-hover)' : 'var(--bg-surface)',
-                border: isDragOver ? '1.5px dashed var(--border-hover)' : '1px solid var(--border-light)',
-                borderRadius: 'var(--radius-card)',
-                padding: '12px',
+                background: isMobile ? 'transparent' : isDragOver ? 'var(--bg-surface-hover)' : 'var(--bg-surface)',
+                border: isMobile ? 'none' : isDragOver ? '1.5px dashed var(--border-hover)' : '1px solid var(--border-light)',
+                borderRadius: isMobile ? '0' : 'var(--radius-card)',
+                padding: isMobile ? '0' : '12px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '10px',
-                minHeight: '480px',
+                minHeight: isMobile ? 'auto' : '480px',
                 transition: 'all var(--transition-fast)',
               }}
             >
-              {/* Minimal Column Header */}
+              {/* Minimal Column Header (hidden on mobile since status tabs already show it) */}
+              {!isMobile && (
               <div
                 style={{
                   display: 'flex',
@@ -577,6 +726,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   {colOrders.length}
                 </span>
               </div>
+              )}
 
               {/* Comandas List */}
               {colOrders.length === 0 ? (
@@ -656,10 +806,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                                 width: '6px',
                                 height: '6px',
                                 borderRadius: '50%',
-                                backgroundColor: ord.channel === 'SHOPEE' ? '#EE4D2D' : '#25D366',
+                                backgroundColor: ord.channel === 'SHOPEE' ? '#EE4D2D' : '#10B981',
                                 flexShrink: 0,
                               }}
-                              title={ord.channel}
+                              title={ord.channel === 'SHOPEE' ? 'Shopee' : 'Kyte'}
                             />
                           )}
 
@@ -755,27 +905,27 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                             gap: '4px',
                             fontSize: '10.5px',
                             fontWeight: 500,
-                            background: 'rgba(239, 68, 68, 0.07)',
-                            border: '1px solid rgba(239, 68, 68, 0.2)',
-                            color: '#B91C1C',
+                            background: 'var(--bg-surface-hover)',
+                            border: '1px solid var(--border-hover)',
+                            color: 'var(--text-primary)',
                             padding: '2px 8px',
-                            borderRadius: '6px',
+                            borderRadius: '4px',
                             alignSelf: 'flex-start',
                           }}
                         >
-                          <ShieldAlert size={11} color="#DC2626" />
-                          <span>{ord.divergences?.length || 1} Divergência(s) Bipagem</span>
+                          <ShieldAlert size={11} color="var(--text-secondary)" />
+                          <span>{ord.divergences?.length || 1} Divergência(s)</span>
                         </div>
                       )}
 
-                      {/* Row 3: Compact Items List */}
+                      {/* Row 3: Compact Items List (Estilo mini-notinha) */}
                       <div
                         style={{
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '5px',
                           paddingTop: '8px',
-                          borderTop: '1px solid var(--border-subtle)',
+                          borderTop: '1px dashed var(--border-light)',
                         }}
                       >
                         {ord.items.map((it) => (
@@ -792,7 +942,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
                               <span
                                 style={{
-                                  color: 'var(--text-secondary)',
+                                  color: 'var(--text-primary)',
                                   fontWeight: 500,
                                   whiteSpace: 'nowrap',
                                   overflow: 'hidden',
@@ -801,13 +951,18 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                               >
                                 {it.product_name}
                               </span>
-                              {it.collection_code && (
-                                <HashtagSwatch
-                                  collectionCode={it.collection_code}
-                                  colorCode={it.color_code}
-                                  hexColor={it.hex_color}
-                                  size="sm"
-                                />
+                              {(it.collection_code || it.color_code) && (
+                                <span
+                                  style={{
+                                    fontFamily: 'var(--font-mono)',
+                                    fontSize: '10.5px',
+                                    fontWeight: 600,
+                                    color: 'var(--text-muted)',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {[it.collection_code, it.color_code].filter(Boolean).join(' ')}
+                                </span>
                               )}
                             </div>
 
@@ -967,243 +1122,249 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.45)',
+            backgroundColor: 'rgba(17, 24, 39, 0.48)',
             backdropFilter: 'blur(3px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 100,
-            padding: '16px',
+            zIndex: 1050,
+            padding: isMobile ? '0' : '20px',
           }}
         >
           <div
-            className="card"
+            className={isMobile ? 'hb-mobile-fullscreen' : undefined}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '580px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              borderRadius: '16px',
+              maxWidth: isMobile ? '100%' : '470px',
+              maxHeight: isMobile ? '100dvh' : '88vh',
+              height: isMobile ? '100dvh' : 'auto',
+              borderRadius: isMobile ? '0' : '12px',
               background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: 'var(--shadow-lg)',
-              padding: '24px',
+              border: isMobile ? 'none' : '1px solid var(--border-hover)',
+              boxShadow: isMobile ? 'none' : '0 24px 60px rgba(0, 0, 0, 0.22)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '20px',
+              overflow: 'hidden',
+              color: 'var(--text-primary)',
             }}
           >
-            {/* Modal Header */}
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 500,
-                      padding: '2px 8px',
-                      borderRadius: '5px',
-                      background: 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-light)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {selectedOrderModal.channel === 'SHOPEE' ? 'Shopee' : 'WhatsApp'}
-                  </span>
+            {/* Cabeçalho Fixo da Notinha (Monocromático) */}
+            <div
+              style={{
+                padding: isMobile ? '14px 16px' : '18px 22px 14px',
+                borderBottom: '1px dashed var(--border-hover)',
+                background: 'var(--bg-card)',
+                display: 'flex',
+                alignItems: isMobile ? 'center' : 'flex-start',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexShrink: 0,
+              }}
+            >
+              {isMobile && (
+                <BackButton
+                  variant="icon"
+                  onClick={() => setSelectedOrderModalId(null)}
+                  ariaLabel="Voltar para pedidos"
+                />
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    letterSpacing: '0.12em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-muted)',
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                >
+                  HELEN COLOR • {selectedOrderModal.channel === 'SHOPEE' ? 'SHOPEE' : 'KYTE'}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
                   <h2
                     style={{
-                      fontSize: '18px',
+                      fontSize: isMobile ? '17px' : '19px',
                       fontWeight: 800,
                       fontFamily: 'var(--font-mono)',
                       color: 'var(--text-primary)',
+                      letterSpacing: '-0.02em',
+                      margin: 0,
                     }}
                   >
                     {selectedOrderModal.order_number}
                   </h2>
-                  <StatusPill status={selectedOrderModal.status} />
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      letterSpacing: '0.06em',
+                      textTransform: 'uppercase',
+                      color: 'var(--text-secondary)',
+                      padding: '2px 7px',
+                      borderRadius: '4px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-surface-hover)',
+                    }}
+                  >
+                    {selectedOrderModal.status === 'PENDING'
+                      ? 'Pendente'
+                      : selectedOrderModal.status === 'PICKING'
+                      ? 'Em Separação'
+                      : selectedOrderModal.status === 'CHECKED'
+                      ? 'Conferido'
+                      : 'Expedido'}
+                  </span>
                 </div>
 
                 <div
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px',
-                    fontSize: '12px',
+                    fontSize: '11.5px',
                     color: 'var(--text-muted)',
-                    marginTop: '6px',
+                    fontFamily: 'var(--font-mono)',
+                    marginTop: '2px',
                   }}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <Clock size={12} />
-                    Pedido: {selectedOrderModal.created_at}
-                  </span>
-                  {selectedOrderModal.assigned_to_name && (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      <UserIcon size={12} />
-                      Separador: {selectedOrderModal.assigned_to_name}
-                    </span>
-                  )}
+                  {selectedOrderModal.created_at}
+                  {selectedOrderModal.seller_name ? ` • Vendedora: ${selectedOrderModal.seller_name}` : ''}
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setSelectedOrderModalId(null)}
-                style={{ width: '32px', height: '32px', padding: 0, borderRadius: '50%' }}
-              >
-                <X size={18} />
-              </button>
+              {!isMobile && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderModalId(null)}
+                  aria-label="Fechar nota"
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
             </div>
 
-            {/* Customer Details Section */}
+            {/* Corpo Rolável da Notinha */}
             <div
               style={{
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border-light)',
-                borderRadius: '12px',
-                padding: '14px 16px',
+                padding: '16px 22px',
+                overflowY: 'auto',
+                flex: 1,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '10px',
+                gap: '14px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                <div>
-                  <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Cliente
-                  </div>
-                  <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
-                    {selectedOrderModal.customer_name}
-                  </div>
-                </div>
-
-                {selectedOrderModal.customer_phone && (
-                  <a
-                    href={`https://wa.me/55${selectedOrderModal.customer_phone.replace(/\D/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '6px 12px',
-                      borderRadius: 'var(--radius-pill)',
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border-light)',
-                      color: 'var(--text-primary)',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      textDecoration: 'none',
-                    }}
-                    title="Chamar no WhatsApp"
-                  >
-                    <Phone size={12} color="#25D366" />
-                    <span>{selectedOrderModal.customer_phone}</span>
-                  </a>
-                )}
-              </div>
-
+              {/* Bloco Cliente (Padronizado estilo nota) */}
               <div
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                  gap: '10px',
-                  paddingTop: '8px',
-                  borderTop: '1px solid var(--border-subtle)',
-                  fontSize: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                  paddingBottom: '14px',
+                  borderBottom: '1px dashed var(--border-hover)',
                 }}
               >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                  <span style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                    Cliente
+                  </span>
+                  {selectedOrderModal.customer_phone && (
+                    <a
+                      href={`https://wa.me/55${selectedOrderModal.customer_phone.replace(/\D/g, '')}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        fontSize: '11.5px',
+                        fontFamily: 'var(--font-mono)',
+                        color: 'var(--text-secondary)',
+                        textDecoration: 'none',
+                        borderBottom: '1px dotted var(--border-hover)',
+                      }}
+                      title="Abrir contato"
+                    >
+                      {selectedOrderModal.customer_phone}
+                    </a>
+                  )}
+                </div>
+
+                <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {selectedOrderModal.customer_name}
+                </div>
+
                 {selectedOrderModal.customer_document && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-secondary)' }}>
-                    <FileText size={13} color="var(--text-muted)" />
-                    <span>CPF/CNPJ: <strong>{selectedOrderModal.customer_document}</strong></span>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+                    DOC: {selectedOrderModal.customer_document}
                   </div>
                 )}
 
                 {selectedOrderModal.shipping_address && (
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', color: 'var(--text-secondary)', gridColumn: '1 / -1' }}>
-                    <MapPin size={13} color="var(--helen-red)" style={{ marginTop: '2px', flexShrink: 0 }} />
-                    <div>
-                      <div>{selectedOrderModal.shipping_address}</div>
-                      {selectedOrderModal.shipping_city && (
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          {selectedOrderModal.shipping_city}
-                        </div>
-                      )}
-                    </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    {selectedOrderModal.shipping_address}
+                    {selectedOrderModal.shipping_city ? ` — ${selectedOrderModal.shipping_city}` : ''}
+                  </div>
+                )}
+
+                {selectedOrderModal.notes && (
+                  <div
+                    style={{
+                      marginTop: '4px',
+                      padding: '7px 10px',
+                      borderLeft: '2px solid var(--border-hover)',
+                      background: 'var(--bg-surface-hover)',
+                      fontSize: '11.5px',
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>OBS: </strong>
+                    {selectedOrderModal.notes}
                   </div>
                 )}
               </div>
 
-              {selectedOrderModal.notes && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    background: 'var(--bg-card)',
-                    border: '1px dashed var(--border-light)',
-                    fontSize: '11.5px',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <MessageCircle size={13} color="#F59E0B" style={{ flexShrink: 0 }} />
-                  <span>{selectedOrderModal.notes}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Operador Responsável na Esteira Section */}
-            <div
-              style={{
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border-light)',
-                borderRadius: '12px',
-                padding: '12px 16px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '50%',
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border-light)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <UserIcon size={18} color="var(--text-secondary)" />
-                </div>
+              {/* Bloco Operador na Esteira (Sem cores, direto ao ponto) */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  paddingBottom: '14px',
+                  borderBottom: '1px dashed var(--border-hover)',
+                  flexWrap: 'wrap',
+                }}
+              >
                 <div>
-                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Operador Responsável na Esteira
+                  <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                    Separador na Esteira
                   </div>
-                  <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '1px' }}>
-                    {selectedOrderModal.assigned_to_name || (
-                      <span style={{ color: '#F59E0B' }}>Nenhum operador atribuído</span>
-                    )}
+                  <div
+                    style={{
+                      fontSize: '12.5px',
+                      fontWeight: selectedOrderModal.assigned_to_name ? 700 : 500,
+                      color: selectedOrderModal.assigned_to_name ? 'var(--text-primary)' : 'var(--text-muted)',
+                      marginTop: '2px',
+                    }}
+                  >
+                    {selectedOrderModal.assigned_to_name || 'Não atribuído'}
                   </div>
                 </div>
-              </div>
 
-              {/* Admin Assignment Control: allows admin to assign/reassign order */}
-              {isAdmin && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    {selectedOrderModal.assigned_to_name ? 'Reatribuir:' : 'Atribuir a:'}
-                  </span>
+                {isAdmin && (
                   <select
                     value={selectedOrderModal.assigned_to_name || ''}
                     onChange={(e) => {
@@ -1216,13 +1377,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                       );
                     }}
                     style={{
-                      padding: '6px 12px',
-                      borderRadius: 'var(--radius-pill)',
+                      height: '32px',
+                      padding: '0 10px',
+                      borderRadius: '6px',
                       border: '1px solid var(--border-light)',
-                      background: 'var(--bg-card)',
+                      background: 'var(--bg-surface)',
                       color: 'var(--text-primary)',
                       fontSize: '12px',
-                      fontWeight: 600,
+                      fontWeight: 500,
                       outline: 'none',
                       cursor: 'pointer',
                     }}
@@ -1234,176 +1396,245 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
 
-            {/* Divergência da Bipagem - Limpo e Profissional */}
-            {selectedOrderModal.has_divergence && selectedOrderModal.divergences && selectedOrderModal.divergences.length > 0 && (
-              <div
-                style={{
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-light)',
-                  borderRadius: '10px',
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <ShieldAlert size={16} color="var(--text-secondary)" />
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    Divergência Registrada na Bipagem ({selectedOrderModal.divergences.length})
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {selectedOrderModal.divergences.map((div, idx) => (
+              {/* Divergências Registradas (se houver — estilo nota monocromática) */}
+              {selectedOrderModal.has_divergence &&
+                selectedOrderModal.divergences &&
+                selectedOrderModal.divergences.length > 0 && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      border: '1px solid var(--border-hover)',
+                      borderRadius: '6px',
+                      background: 'var(--bg-surface-hover)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                    }}
+                  >
                     <div
-                      key={div.id || idx}
                       style={{
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border-light)',
-                        borderRadius: '8px',
-                        padding: '10px 14px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '5px',
-                        fontSize: '12px',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.06em',
+                        color: 'var(--text-primary)',
                       }}
                     >
-                      <div style={{ color: 'var(--text-primary)' }}>
-                        <span style={{ color: 'var(--text-muted)' }}>Item: </span>
-                        <strong>{div.product_name}</strong>
-                        {div.scanned_code && (
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-secondary)', marginLeft: '6px' }}>
-                            ({div.scanned_code})
-                          </span>
-                        )}
-                      </div>
-
-                      <div style={{ color: 'var(--text-secondary)' }}>
-                        <span style={{ color: 'var(--text-muted)' }}>Bipado por: </span>
-                        <strong style={{ color: 'var(--text-primary)' }}>{div.operator_name}</strong>
-                        {div.created_at && (
-                          <span style={{ color: 'var(--text-muted)' }}> às {div.created_at}</span>
-                        )}
-                      </div>
-
-                      <div style={{ color: 'var(--text-primary)' }}>
-                        <span style={{ color: 'var(--text-muted)' }}>Motivo da divergência: </span>
-                        <span style={{ fontWeight: 500 }}>"{div.reason}"</span>
-                      </div>
+                      Divergências na Bipagem ({selectedOrderModal.divergences.length})
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Order Items List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Itens da Comanda ({selectedOrderModal.items.length})
-                </span>
-                <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  {selectedOrderModal.scanned_items} / {selectedOrderModal.total_items} conferidos
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {selectedOrderModal.items.map((it) => {
-                  const isItemDone = it.status === 'CHECKED' || it.quantity_scanned >= it.quantity_ordered;
-                  return (
-                    <div
-                      key={it.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        padding: '12px 14px',
-                        borderRadius: '10px',
-                        background: 'var(--bg-surface)',
-                        border: '1px solid var(--border-light)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                            {it.product_name}
-                          </span>
-                          {it.collection_code && (
-                            <HashtagSwatch
-                              collectionCode={it.collection_code}
-                              colorCode={it.color_code}
-                              hexColor={it.hex_color}
-                              size="sm"
-                            />
-                          )}
-                          {it.aroma_flavor && !it.collection_code && (
-                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                              ({it.aroma_flavor})
-                            </span>
-                          )}
+                    {selectedOrderModal.divergences.map((div, idx) => (
+                      <div
+                        key={div.id || idx}
+                        style={{
+                          fontSize: '11.5px',
+                          color: 'var(--text-secondary)',
+                          paddingTop: idx > 0 ? '6px' : 0,
+                          borderTop: idx > 0 ? '1px dashed var(--border-light)' : 'none',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        <div>
+                          <strong style={{ color: 'var(--text-primary)' }}>{div.product_name}</strong>
+                          {div.scanned_code ? ` (${div.scanned_code})` : ''}
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
-                          <span>SKU: <strong>{it.variant_sku}</strong></span>
-                          <span>•</span>
-                          <span style={{ color: 'var(--helen-red)', fontWeight: 600 }}>
-                            Local: {it.location_code}
-                          </span>
-                          {it.lot_number && (
-                            <>
-                              <span>•</span>
-                              <span>{it.lot_number}</span>
-                            </>
-                          )}
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          {div.operator_name}
+                          {div.created_at ? ` • ${div.created_at}` : ''} — "{div.reason}"
                         </div>
                       </div>
+                    ))}
+                  </div>
+                )}
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-                        <UomBadge uom={it.uom_type} />
-                        <div style={{ textAlign: 'right', minWidth: '42px' }}>
-                          <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                            x{it.quantity_ordered}
+              {/* Tabela de Itens estilo Notinha */}
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '48px 1fr auto',
+                    gap: '10px',
+                    paddingBottom: '6px',
+                    borderBottom: '1px solid var(--border-hover)',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.08em',
+                    color: 'var(--text-muted)',
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                >
+                  <span>QTD</span>
+                  <span>ITEM / CÓDIGO / LOCAL</span>
+                  <span style={{ textAlign: 'right' }}>BIPADO</span>
+                </div>
+
+                <div>
+                  {selectedOrderModal.items.map((it, idx) => {
+                    const isItemDone = it.status === 'CHECKED' || it.quantity_scanned >= it.quantity_ordered;
+                    return (
+                      <div
+                        key={it.id}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '48px 1fr auto',
+                          gap: '10px',
+                          padding: '10px 0',
+                          borderBottom:
+                            idx < selectedOrderModal.items.length - 1
+                              ? '1px dashed var(--border-light)'
+                              : 'none',
+                          alignItems: 'start',
+                        }}
+                      >
+                        {/* QTD + UoM */}
+                        <div style={{ fontFamily: 'var(--font-mono)' }}>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+                            {it.quantity_ordered}x
                           </div>
-                          <div style={{ fontSize: '10px', fontWeight: 700, color: isItemDone ? '#10B981' : 'var(--text-muted)' }}>
+                          <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {it.uom_type}
+                          </div>
+                        </div>
+
+                        {/* Produto, Código, Localização */}
+                        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3 }}>
+                            {it.product_name}
+                            {(it.collection_code || it.color_code) && (
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {[it.collection_code, it.color_code].filter(Boolean).join(' ')}
+                              </span>
+                            )}
+                            {it.aroma_flavor && !it.collection_code && (
+                              <span style={{ marginLeft: '5px', fontSize: '11.5px', fontWeight: 400, color: 'var(--text-muted)' }}>
+                                ({it.aroma_flavor})
+                              </span>
+                            )}
+                          </div>
+
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              fontFamily: 'var(--font-mono)',
+                              color: 'var(--text-muted)',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '4px 8px',
+                            }}
+                          >
+                            <span>{it.variant_sku}</span>
+                            <span>•</span>
+                            <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                              {it.location_code}
+                            </span>
+                            {it.lot_number && (
+                              <>
+                                <span>•</span>
+                                <span>{it.lot_number}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Conferência / Bipado */}
+                        <div style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>
+                          <div
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: isItemDone ? 800 : 600,
+                              color: isItemDone ? 'var(--text-primary)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {isItemDone ? '✓ ' : ''}
                             {it.quantity_scanned}/{it.quantity_ordered}
                           </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Resumo Operacional da Notinha (Somente Estoque / Conferência) */}
+              <div
+                style={{
+                  borderTop: '1px dashed var(--border-hover)',
+                  paddingTop: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                  <span>TOTAL DE ITENS</span>
+                  <span>{selectedOrderModal.items.length} {selectedOrderModal.items.length === 1 ? 'linha' : 'linhas'}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                  <span>VOLUME TOTAL</span>
+                  <span>{selectedOrderModal.total_items} un</span>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    marginTop: '4px',
+                    paddingTop: '8px',
+                    borderTop: '1px solid var(--border-light)',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span>CONFERÊNCIA</span>
+                  <span>
+                    {selectedOrderModal.scanned_items} / {selectedOrderModal.total_items}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Modal Footer Action */}
+            {/* Rodapé Fixo de Ações */}
             <div
               style={{
+                padding: isMobile ? '16px 18px calc(20px + env(safe-area-inset-bottom, 0px))' : '14px 22px',
+                borderTop: '1px solid var(--border-light)',
+                background: isMobile ? 'var(--bg-card)' : 'var(--bg-surface)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: '10px',
-                paddingTop: '12px',
-                borderTop: '1px solid var(--border-light)',
+                flexShrink: 0,
               }}
             >
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setSelectedOrderModalId(null)}
-                style={{ borderRadius: 'var(--radius-pill)', padding: '8px 18px', fontSize: '12.5px' }}
-              >
-                Fechar
-              </button>
+              {!isMobile && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSelectedOrderModalId(null)}
+                  style={{ borderRadius: 'var(--radius-pill)', padding: '8px 18px', fontSize: '12.5px' }}
+                >
+                  Fechar
+                </button>
+              )}
 
               {isOrderLockedForUser(selectedOrderModal) ? (
                 <div
                   style={{
+                    flex: isMobile ? 1 : 'initial',
+                    justifyContent: isMobile ? 'center' : 'flex-start',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
@@ -1423,7 +1654,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     handleClaimAndStartPicking(selectedOrderModal);
                     setSelectedOrderModalId(null);
                   }}
-                  style={{ borderRadius: 'var(--radius-pill)', padding: '8px 20px', fontSize: '12.5px' }}
+                  style={{
+                    flex: isMobile ? 1 : 'initial',
+                    height: isMobile ? '44px' : 'auto',
+                    justifyContent: 'center',
+                    borderRadius: 'var(--radius-pill)',
+                    padding: '8px 20px',
+                    fontSize: isMobile ? '13.5px' : '12.5px',
+                  }}
                 >
                   <PackageCheck size={15} />
                   <span>Separar Pedido</span>
@@ -1433,7 +1671,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   type="button"
                   className="btn btn-primary"
                   onClick={() => handleOpenPickingTerminal(selectedOrderModal)}
-                  style={{ borderRadius: 'var(--radius-pill)', padding: '8px 20px', fontSize: '12.5px' }}
+                  style={{
+                    flex: isMobile ? 1 : 'initial',
+                    height: isMobile ? '44px' : 'auto',
+                    justifyContent: 'center',
+                    borderRadius: 'var(--radius-pill)',
+                    padding: '8px 20px',
+                    fontSize: isMobile ? '13.5px' : '12.5px',
+                  }}
                 >
                   <Barcode size={15} />
                   <span>Ir para Bipagem</span>
@@ -1446,16 +1691,39 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     handleMoveOrderStatus(selectedOrderModal.id, 'DISPATCHED');
                     setSelectedOrderModalId(null);
                   }}
-                  style={{ borderRadius: 'var(--radius-pill)', padding: '8px 20px', fontSize: '12.5px' }}
+                  style={{
+                    flex: isMobile ? 1 : 'initial',
+                    height: isMobile ? '44px' : 'auto',
+                    justifyContent: 'center',
+                    borderRadius: 'var(--radius-pill)',
+                    padding: '8px 20px',
+                    fontSize: isMobile ? '13.5px' : '12.5px',
+                  }}
                 >
                   <Truck size={15} />
                   <span>Despachar Pedido</span>
+                </button>
+              ) : isMobile ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSelectedOrderModalId(null)}
+                  style={{ flex: 1, height: '44px', justifyContent: 'center', borderRadius: 'var(--radius-pill)', fontSize: '13px' }}
+                >
+                  Voltar aos Pedidos
                 </button>
               ) : null}
             </div>
           </div>
         </div>
       )}
+
+      <KyteImportModal
+        isOpen={isKyteModalOpen}
+        onClose={() => setIsKyteModalOpen(false)}
+        products={appContext.products}
+        onImportOrders={handleImportKyteOrders}
+      />
     </div>
   );
 };

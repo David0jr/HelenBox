@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Plus,
@@ -8,6 +8,8 @@ import {
   Package,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   X,
   Boxes,
   Edit2,
@@ -20,6 +22,7 @@ import { BackButton } from '../shared/ui/BackButton';
 import { ProductThumb } from '../shared/ui/ProductThumb';
 import { ProductDetailModal } from '../shared/ui/ProductDetailModal';
 import { useNavigate } from 'react-router-dom';
+import { useViewport } from '../shared/hooks/useViewport';
 
 import { useApp } from '../app/context/AppContext';
 
@@ -41,6 +44,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const appContext = useApp();
   const products = propProducts || appContext.products;
   const navigate = useNavigate();
+  const { isMobile, isTablet } = useViewport();
   const onOpenLabelModal = propOnOpenLabelModal || appContext.openLabelModal;
   const onOpenRelocateModal = propOnOpenRelocateModal || appContext.openRelocateModal;
   const onAddNewProduct = propOnAddNewProduct || (() => navigate('/produtos/novo'));
@@ -48,6 +52,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [activeTab, setActiveTab] = useState<'ALL' | 'IN_STOCK' | 'MIXED_BOX' | 'OUT_OF_STOCK'>('ALL');
   const [filterText, setFilterText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 40;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterText, selectedCategory, activeTab]);
   const [expandedProductIds, setExpandedProductIds] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem('helenbox_products_expanded');
@@ -203,9 +213,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     });
   };
 
-  // Dynamic categories from products
+  // Dynamic categories from products (alphabetical for quick navigation across 159 Kyte categories)
   const categories = useMemo(
-    () => Array.from(new Set(products.map((p) => p.category))),
+    () => Array.from(new Set(products.map((p) => p.category))).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     [products]
   );
 
@@ -249,6 +259,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           (v.packaging_info && v.packaging_info.toLowerCase().includes(q)) ||
           (v.color_code && v.color_code.toLowerCase().includes(q)) ||
           (v.collection_code && v.collection_code.toLowerCase().includes(q)) ||
+          (v.volume && v.volume.toLowerCase().includes(q)) ||
           (v.aisle && `rua ${v.aisle}`.toLowerCase().includes(q));
 
         if (match) {
@@ -273,26 +284,44 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     });
   }, [products, selectedCategory, activeTab]);
 
+  // Fast pagination for 3,000+ catalog items
+  const totalListCount = isSearching ? matchingVariants.length : filteredProducts.length;
+  const totalPages = Math.max(1, Math.ceil(totalListCount / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStartIdx = (safePage - 1) * PAGE_SIZE;
+
+  const paginatedVariants = useMemo(
+    () => matchingVariants.slice(pageStartIdx, pageStartIdx + PAGE_SIZE),
+    [matchingVariants, pageStartIdx]
+  );
+
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(pageStartIdx, pageStartIdx + PAGE_SIZE),
+    [filteredProducts, pageStartIdx]
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Clean Single-Row Top Bar: Filter Pills + Search + Category + Add Button */}
+      {/* Clean Top Bar: Filter Pills + Search + Category + Add Button */}
       <div
         className="card"
         style={{
-          padding: '16px 20px',
+          padding: isMobile ? '16px' : isTablet ? '16px 18px' : '16px 20px',
           display: 'flex',
-          flexWrap: 'nowrap',
-          alignItems: 'center',
+          flexDirection: isMobile ? 'column' : 'row',
+          flexWrap: isMobile ? 'nowrap' : isTablet ? 'wrap' : 'nowrap',
+          alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: '12px',
-          borderRadius: '16px',
+          gap: isMobile ? '12px' : '12px',
+          borderRadius: isMobile ? '14px' : '16px',
         }}
       >
-        {/* Left: Status Filter Pills */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
+        {/* Left: Status Filter Pills (+ compact Novo button on mobile) */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexShrink: 0, minWidth: 0 }}>
+          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
 
           <div
+            className="hb-hide-scrollbar"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -300,7 +329,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               padding: '4px',
               borderRadius: 'var(--radius-pill)',
               border: '1px solid var(--border-light)',
-              gap: '2px',
+              gap: '3px',
+              overflowX: 'auto',
+              maxWidth: '100%',
             }}
           >
             <button
@@ -310,8 +341,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '7px 16px',
-                fontSize: '13px',
+                padding: isMobile ? '7px 13px' : '7px 16px',
+                fontSize: isMobile ? '12.5px' : '13px',
                 fontWeight: activeTab === 'ALL' ? 700 : 500,
                 borderRadius: 'var(--radius-pill)',
                 border: 'none',
@@ -323,7 +354,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               }}
             >
               <span>Todos</span>
-              <span style={{ opacity: 0.7, fontSize: '12px' }}>{products.length}</span>
+              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{products.length}</span>
             </button>
 
             <button
@@ -333,8 +364,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '7px 16px',
-                fontSize: '13px',
+                padding: isMobile ? '7px 13px' : '7px 16px',
+                fontSize: isMobile ? '12.5px' : '13px',
                 fontWeight: activeTab === 'MIXED_BOX' ? 700 : 500,
                 borderRadius: 'var(--radius-pill)',
                 border: 'none',
@@ -345,9 +376,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 transition: 'all var(--transition-fast)',
               }}
             >
-              <span style={{ width: '6.5px', height: '6.5px', borderRadius: '50%', backgroundColor: '#F59E0B' }} />
-              <span>Caixa Mista</span>
-              <span style={{ opacity: 0.7, fontSize: '12px' }}>{mixedBoxProductsCount}</span>
+              <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F59E0B' }} />
+              <span>{isMobile ? 'Mista' : 'Caixa Mista'}</span>
+              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{mixedBoxProductsCount}</span>
             </button>
 
             {outOfStockCount > 0 && (
@@ -358,8 +389,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '7px 16px',
-                  fontSize: '13px',
+                  padding: isMobile ? '7px 13px' : '7px 16px',
+                  fontSize: isMobile ? '12.5px' : '13px',
                   fontWeight: activeTab === 'OUT_OF_STOCK' ? 700 : 500,
                   borderRadius: 'var(--radius-pill)',
                   border: 'none',
@@ -370,86 +401,130 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   transition: 'all var(--transition-fast)',
                 }}
               >
-                <span style={{ width: '6.5px', height: '6.5px', borderRadius: '50%', backgroundColor: '#EF4444' }} />
+                <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#EF4444' }} />
                 <span>Esgotados</span>
-                <span style={{ opacity: 0.7, fontSize: '12px' }}>{outOfStockCount}</span>
+                <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{outOfStockCount}</span>
               </button>
             )}
           </div>
+
+          {isMobile && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onAddNewProduct}
+              style={{
+                minHeight: '38px',
+                padding: '0 16px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+            >
+              <Plus size={14} />
+              <span>Novo</span>
+            </button>
+          )}
         </div>
 
         {/* Right: Search + Category + Add Button */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 auto', justifyContent: 'flex-end', minWidth: 0 }}>
-          <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: '330px', minWidth: '180px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flex: '1 1 auto',
+            justifyContent: isMobile ? 'stretch' : 'flex-end',
+            minWidth: 0,
+            flexWrap: isMobile || isTablet ? 'wrap' : 'nowrap',
+          }}
+        >
+          <div style={{ position: 'relative', flex: isMobile ? '1 1 100%' : '1 1 220px', maxWidth: isMobile ? '100%' : '330px', minWidth: '150px' }}>
             <input
               type="text"
-              placeholder="Buscar código (CMJD, HKXS), nº caixa..."
+              placeholder="Buscar código, nome, cor ou rua..."
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               style={{
                 width: '100%',
-                height: '38px',
-                padding: '0 14px 0 36px',
+                height: '40px',
+                padding: '0 16px 0 38px',
                 borderRadius: 'var(--radius-pill)',
                 border: '1px solid var(--border-light)',
                 background: 'var(--bg-input)',
                 color: 'var(--text-primary)',
-                fontSize: '12.5px',
+                fontSize: '13px',
                 outline: 'none',
               }}
             />
             <Search
-              size={14}
+              size={15}
               color="var(--text-muted)"
-              style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)' }}
+              style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
             />
           </div>
 
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            style={{
-              height: '38px',
-              padding: '0 14px',
-              borderRadius: 'var(--radius-pill)',
-              border: '1px solid var(--border-light)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              fontSize: '12.5px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              outline: 'none',
-              flexShrink: 0,
-            }}
-          >
-            <option value="ALL">Todas as Categorias</option>
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
+          <div style={{ position: 'relative', width: isMobile ? '100%' : 'auto', maxWidth: isMobile ? '100%' : '220px', flexShrink: 0 }}>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              style={{
+                width: '100%',
+                height: '40px',
+                padding: '0 38px 0 16px',
+                borderRadius: 'var(--radius-pill)',
+                border: '1px solid var(--border-light)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                outline: 'none',
+                appearance: 'none',
+                WebkitAppearance: 'none',
+              }}
+            >
+              <option value="ALL">Todas as Categorias</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={15}
+              color="var(--text-muted)"
+              style={{ position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+            />
+          </div>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onAddNewProduct}
-            style={{
-              height: '38px',
-              padding: '0 18px',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: '12.5px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            <Plus size={14} />
-            <span>Novo Produto</span>
-          </button>
+          {!isMobile && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onAddNewProduct}
+              style={{
+                height: '38px',
+                padding: '0 18px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+            >
+              <Plus size={14} />
+              <span>Novo Produto</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -474,7 +549,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             </div>
           ) : (
-            matchingVariants.map(({ product: prod, variant: v }) => {
+            paginatedVariants.map(({ product: prod, variant: v }) => {
               const varStock = v.stock_units || 0;
               const isVarOut = varStock === 0;
               const varImage = v.image_url || prod.image_url;
@@ -486,14 +561,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   className="card"
                   onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
                   style={{
-                    padding: '16px 20px',
-                    borderRadius: '14px',
+                    padding: isMobile ? '12px 14px' : '16px 20px',
+                    borderRadius: isMobile ? '12px' : '14px',
                     border: '1px solid var(--border-light)',
                     background: 'var(--bg-card)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '16px',
+                    gap: isMobile ? '10px' : '16px',
                     flexWrap: 'wrap',
                     cursor: 'pointer',
                     transition: 'all var(--transition-fast)',
@@ -506,7 +581,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   }}
                 >
                   {/* Left: Specific Variant Photo + SKU + Name + Description + Location */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: '260px', flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '10px' : '14px', minWidth: isMobile ? '0' : '260px', flex: '1 1 220px' }}>
                     <ProductThumb
                       src={varImage}
                       alt={v.variant_sku}
@@ -540,7 +615,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         >
                           {v.variant_sku}
                         </span>
-                        <span style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                        <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
                           {prod.name_pt}
                         </span>
                         {v.collection_code && (
@@ -555,11 +630,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           <span
                             style={{
                               fontSize: '10px',
-                              fontWeight: 700,
+                              fontWeight: 600,
                               padding: '2px 7px',
-                              borderRadius: 'var(--radius-pill)',
-                              background: 'rgba(245, 158, 11, 0.12)',
-                              color: '#D97706',
+                              borderRadius: '5px',
+                              background: 'var(--bg-surface-hover)',
+                              border: '1px solid var(--border-light)',
+                              color: 'var(--text-secondary)',
                             }}
                           >
                             + Caixa Mista
@@ -578,18 +654,28 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           flexWrap: 'wrap',
                         }}
                       >
-                        {(v.aroma_flavor || v.color_tone) && (
-                          <>
-                            <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
-                              {v.aroma_flavor || v.color_tone}
-                            </span>
-                            <span>•</span>
-                          </>
-                        )}
+                        {(v.aroma_flavor || v.color_tone) &&
+                          (v.aroma_flavor || v.color_tone) !== prod.name_pt && (
+                            <>
+                              <span
+                                style={{
+                                  color: 'var(--text-secondary)',
+                                  fontWeight: 400,
+                                  maxWidth: '340px',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {v.aroma_flavor || v.color_tone}
+                              </span>
+                              <span>•</span>
+                            </>
+                          )}
                         <span>{prod.category}</span>
                         <span>•</span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <MapPin size={11} color="var(--helen-red)" />
+                          <MapPin size={11} color="var(--text-muted)" />
                           {v.warehouse_code || 'DEP1'} • Rua {v.aisle || 'A'}-{v.shelf || '01'} ({v.level || 'N1'})
                         </span>
                         {v.box_numbers && (
@@ -608,9 +694,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   {/* Right: Exact Stock of this specific SKU + Actions */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isMobile ? 'space-between' : 'flex-end',
+                      width: isMobile ? '100%' : 'auto',
+                      paddingTop: isMobile ? '8px' : '0',
+                      borderTop: isMobile ? '1px solid var(--border-subtle)' : 'none',
+                      gap: isMobile ? '10px' : '20px',
+                      flexWrap: 'wrap',
+                    }}
                   >
-                    <div style={{ textAlign: 'right' }}>
+                    <div style={{ textAlign: isMobile ? 'left' : 'right' }}>
                       <div
                         style={{
                           fontSize: '18px',
@@ -628,12 +723,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     </div>
 
                     {/* Action Buttons */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary"
                         onClick={() => onOpenLabelModal(prod, v)}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '6px 12px', fontSize: '11.5px' }}
+                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
                       >
                         <Barcode size={13} />
                         <span>Etiqueta</span>
@@ -643,7 +738,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         type="button"
                         className="btn btn-sm btn-secondary"
                         onClick={() => onOpenRelocateModal(prod, v)}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '6px 12px', fontSize: '11.5px' }}
+                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
                       >
                         <ArrowRightLeft size={13} />
                         <span>Realocar</span>
@@ -651,9 +746,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
+                        className="hb-icon-btn"
                         onClick={() => openEditProductModal(prod, v)}
-                        style={{ width: '30px', height: '30px', padding: 0, borderRadius: '50%' }}
+                        style={{ width: '34px', height: '34px', color: 'var(--text-secondary)' }}
                         title="Editar produto"
                       >
                         <Edit2 size={14} />
@@ -661,13 +756,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
+                        className="hb-icon-btn"
                         onClick={() => setDeletingProductTarget({ product: prod, variant: v })}
                         style={{
-                          width: '30px',
-                          height: '30px',
-                          padding: 0,
-                          borderRadius: '50%',
+                          width: '34px',
+                          height: '34px',
                           color: 'var(--color-danger)',
                         }}
                         title="Excluir produto"
@@ -698,7 +791,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             </div>
           </div>
         ) : (
-          filteredProducts.map((prod) => {
+          paginatedProducts.map((prod) => {
             const totalUnits = prod.total_stock_units || 0;
             const totalOwnBoxes = prod.variants.reduce((acc, v) => acc + (v.boxes_count || 0), 0);
             const hasMixedBox = prod.variants.some((v) => v.is_mixed_box);
@@ -726,18 +819,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     }
                   }}
                   style={{
-                    padding: '16px 20px',
+                    padding: isMobile ? '16px' : '16px 20px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '16px',
+                    gap: isMobile ? '12px' : '16px',
                     flexWrap: 'wrap',
                     cursor: 'pointer',
                     background: 'var(--bg-card)',
                   }}
                 >
                   {/* Left: Photo + Name + Category & Location */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: '260px', flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '10px' : '14px', minWidth: isMobile ? '0' : '260px', flex: '1 1 220px' }}>
                     <ProductThumb
                       src={prod.image_url}
                       alt={prod.name_pt}
@@ -757,18 +850,35 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                        <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
                           {prod.name_pt}
                         </span>
+                        {prod.variants.length > 1 && (
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: '5px',
+                              background: 'var(--bg-surface-hover)',
+                              border: '1px solid var(--border-light)',
+                              color: 'var(--text-secondary)',
+                              fontFamily: 'var(--font-mono)',
+                            }}
+                          >
+                            {prod.variants.length} variações
+                          </span>
+                        )}
                         {hasMixedBox && (
                           <span
                             style={{
                               fontSize: '10px',
-                              fontWeight: 700,
+                              fontWeight: 600,
                               padding: '2px 7px',
-                              borderRadius: 'var(--radius-pill)',
-                              background: 'rgba(245, 158, 11, 0.12)',
-                              color: '#D97706',
+                              borderRadius: '5px',
+                              background: 'var(--bg-surface-hover)',
+                              border: '1px solid var(--border-light)',
+                              color: 'var(--text-secondary)',
                             }}
                           >
                             + Caixa Mista
@@ -788,13 +898,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         }}
                       >
                         <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                          {prod.supplier_code}
+                          {prod.sku_helenbox || prod.supplier_code}
                         </span>
                         <span>•</span>
                         <span>{prod.category}</span>
                         <span>•</span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <MapPin size={11} color="var(--helen-red)" />
+                          <MapPin size={11} color="var(--text-muted)" />
                           {prod.location_summary}
                         </span>
                       </div>
@@ -804,9 +914,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   {/* Right: Total Peças + Total Caixas + Actions */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isMobile ? 'space-between' : 'flex-end',
+                      width: isMobile ? '100%' : 'auto',
+                      paddingTop: isMobile ? '12px' : '0',
+                      borderTop: isMobile ? '1px solid var(--border-subtle)' : 'none',
+                      gap: isMobile ? '12px' : '20px',
+                      flexWrap: 'wrap',
+                    }}
                   >
-                    <div style={{ textAlign: 'right' }}>
+                    <div style={{ textAlign: isMobile ? 'left' : 'right' }}>
                       <div
                         style={{
                           fontSize: '18px',
@@ -824,12 +943,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     </div>
 
                     {/* Action Buttons */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary"
                         onClick={() => onOpenLabelModal(prod, prod.variants[0])}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '6px 12px', fontSize: '11.5px' }}
+                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
                       >
                         <Barcode size={13} />
                         <span>Etiqueta</span>
@@ -839,7 +958,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         type="button"
                         className="btn btn-sm btn-secondary"
                         onClick={() => onOpenRelocateModal(prod, prod.variants[0])}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '6px 12px', fontSize: '11.5px' }}
+                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
                       >
                         <ArrowRightLeft size={13} />
                         <span>Realocar</span>
@@ -847,9 +966,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
+                        className="hb-icon-btn"
                         onClick={() => openEditProductModal(prod, prod.variants[0])}
-                        style={{ width: '30px', height: '30px', padding: 0, borderRadius: '50%' }}
+                        style={{ width: '34px', height: '34px', color: 'var(--text-secondary)' }}
                         title="Editar produto"
                       >
                         <Edit2 size={14} />
@@ -857,13 +976,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
+                        className="hb-icon-btn"
                         onClick={() => setDeletingProductTarget({ product: prod })}
                         style={{
-                          width: '30px',
-                          height: '30px',
-                          padding: 0,
-                          borderRadius: '50%',
+                          width: '34px',
+                          height: '34px',
                           color: 'var(--color-danger)',
                         }}
                         title="Excluir produto"
@@ -873,14 +990,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="hb-icon-btn"
                         onClick={() => toggleExpand(prod.id)}
                         style={{
-                          width: '30px',
-                          height: '30px',
-                          padding: 0,
-                          borderRadius: '50%',
-                          color: 'var(--text-muted)',
+                          width: '34px',
+                          height: '34px',
+                          color: 'var(--text-secondary)',
                         }}
                         title={isExpanded ? 'Recolher variações' : 'Ver variações'}
                       >
@@ -896,10 +1011,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     style={{
                       background: 'var(--bg-surface)',
                       borderTop: '1px solid var(--border-light)',
-                      padding: '14px 20px',
+                      padding: isMobile ? '10px' : '14px 20px',
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-                      gap: '12px',
+                      gridTemplateColumns: isMobile
+                        ? '1fr'
+                        : isTablet
+                        ? 'repeat(2, minmax(0, 1fr))'
+                        : 'repeat(auto-fill, minmax(340px, 1fr))',
+                      gap: isMobile ? '8px' : '12px',
                     }}
                   >
                     {prod.variants.map((v) => {
@@ -1006,11 +1125,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     gap: '3px',
-                                    color: 'var(--helen-red)',
-                                    fontWeight: 700,
+                                    color: 'var(--text-secondary)',
+                                    fontWeight: 500,
                                   }}
                                 >
-                                  <MapPin size={10} />
+                                  <MapPin size={10} color="var(--text-muted)" />
                                   Rua {v.aisle || 'A'}-{v.shelf || '01'}
                                 </span>
                                 {v.box_numbers && (
@@ -1106,6 +1225,73 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           })
         )}
       </div>
+
+      {/* Pagination Bar (Monochrome & Fast for 3,000+ Kyte SKUs) */}
+      {totalListCount > PAGE_SIZE && (
+        <div
+          className="card"
+          style={{
+            padding: '12px 18px',
+            borderRadius: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+            Mostrando <strong>{pageStartIdx + 1}–{Math.min(pageStartIdx + PAGE_SIZE, totalListCount)}</strong> de{' '}
+            <strong>{totalListCount.toLocaleString('pt-BR')}</strong> {isSearching ? 'variações' : 'produtos'}
+          </span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={safePage <= 1}
+              onClick={() => {
+                setCurrentPage((p) => Math.max(1, p - 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12px',
+                opacity: safePage <= 1 ? 0.45 : 1,
+              }}
+            >
+              <ChevronLeft size={14} />
+              <span>Anterior</span>
+            </button>
+
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', padding: '0 6px' }}>
+              {safePage} / {totalPages}
+            </span>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={safePage >= totalPages}
+              onClick={() => {
+                setCurrentPage((p) => Math.min(totalPages, p + 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              style={{
+                height: '32px',
+                padding: '0 12px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '12px',
+                opacity: safePage >= totalPages ? 0.45 : 1,
+              }}
+            >
+              <span>Próxima</span>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Detalhes de UM Produto / SKU Individual */}
       <ProductDetailModal
@@ -1224,44 +1410,57 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 115,
-            padding: '16px',
+            zIndex: 1060,
+            padding: isMobile ? '0' : '16px',
           }}
         >
           <form
-            className="card"
+            className={isMobile ? 'hb-mobile-fullscreen' : 'card'}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEditedProduct}
             style={{
               width: '100%',
-              maxWidth: '600px',
-              maxHeight: '90vh',
+              maxWidth: isMobile ? '100%' : '600px',
+              maxHeight: isMobile ? '100dvh' : '90vh',
+              height: isMobile ? '100dvh' : 'auto',
               overflowY: 'auto',
-              padding: '24px',
-              borderRadius: '18px',
+              padding: isMobile ? '16px 14px calc(24px + env(safe-area-inset-bottom, 0px))' : '24px',
+              borderRadius: isMobile ? '0' : '18px',
+              background: 'var(--bg-card)',
               display: 'flex',
               flexDirection: 'column',
               gap: '16px',
               textAlign: 'left',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--helen-red)', textTransform: 'uppercase' }}>
-                  EDITAR PRODUTO CADASTRADO
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                {isMobile && (
+                  <BackButton
+                    variant="icon"
+                    onClick={() => setEditingProductForm(null)}
+                    ariaLabel="Voltar"
+                  />
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--helen-red)', textTransform: 'uppercase' }}>
+                    EDITAR PRODUTO CADASTRADO
+                  </div>
+                  <h3 style={{ fontSize: '16px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {editingProductForm.name_pt} ({editingProductForm.variant_sku})
+                  </h3>
                 </div>
-                <h3 style={{ fontSize: '17px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)' }}>
-                  {editingProductForm.name_pt} ({editingProductForm.variant_sku})
-                </h3>
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setEditingProductForm(null)}
-                style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
-              >
-                <X size={16} />
-              </button>
+              {!isMobile && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditingProductForm(null)}
+                  style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0, flexShrink: 0 }}
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
 
             {editingProductForm.product.variants.length > 1 && (
@@ -1289,7 +1488,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '2fr 1fr', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Nome do Produto *
@@ -1368,7 +1567,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Estoque (Peças)
@@ -1422,7 +1621,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Galpão

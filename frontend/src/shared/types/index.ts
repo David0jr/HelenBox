@@ -98,6 +98,7 @@ export interface ProductVariant {
   hex_color?: string; // e.g. "#C49A6C" (Amostra visual da cor)
   color_name?: string; // e.g. "Rosa-pink, grão 80#"
   volume: string; // "30ml", "150ml", "50 un/cx", etc.
+  factory_barcode?: string; // EAN original impresso na fábrica (pode ser compartilhado entre cores)
   packaging_info?: string; // e.g. "12 caixinhas por saco grande · 100 dúzias por caixa"
   unit_label?: string; // "Peça", "Dúzia", "Pacote"
   qty_original?: number; // Quantidade na unidade original (ex: 200 Dúzias)
@@ -163,7 +164,7 @@ export interface StockMovement {
   barcode_scanned: string;
   uom_detected: UomType;
   order_number?: string;
-  channel?: 'SHOPEE' | 'WHATSAPP' | 'CHINA_INVOICE' | 'INTERNAL';
+  channel?: 'SHOPEE' | 'KYTE' | 'CHINA_INVOICE' | 'INTERNAL';
   user_name: string;
   created_at: string;
   exact_time: string;
@@ -222,7 +223,7 @@ export interface InvoiceItem {
   physical_checked_qty: number;
 }
 
-export type OrderChannel = 'SHOPEE' | 'WHATSAPP' | 'MANUAL';
+export type OrderChannel = 'SHOPEE' | 'KYTE' | 'MANUAL';
 export type OrderStatus = 'PENDING' | 'PICKING' | 'CHECKED' | 'DISPATCHED';
 
 export interface OrderDivergence {
@@ -252,6 +253,9 @@ export interface Order {
   shipping_address?: string;
   shipping_city?: string;
   notes?: string;
+  seller_name?: string;
+  total_amount?: number;
+  external_source?: 'KYTE_RECEIPT' | 'KYTE_CSV' | 'KYTE_WEBHOOK' | 'FLOWSELLER_WEBHOOK';
   status: OrderStatus;
   total_items: number;
   scanned_items: number;
@@ -280,6 +284,9 @@ export interface OrderItem {
   warehouse_code: string;
   lot_number?: string;
   expiration_date?: string;
+  unit_price?: number;
+  line_total?: number;
+  matched_in_catalog?: boolean;
   status: 'PENDING' | 'CHECKED';
 }
 
@@ -291,6 +298,7 @@ export type ActionLogType =
   | 'SCAN_OUT' 
   | 'SCAN_DIVERGENCE'
   | 'INVOICE_IMPORT' 
+  | 'KYTE_IMPORT'
   | 'UNBOX'
   | 'RELOCATE'
   | 'CREATE_PRODUCT';

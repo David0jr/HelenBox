@@ -9,7 +9,7 @@ import {
   Flame,
   Clock,
   Truck,
-  Smartphone,
+  Receipt,
   AlertTriangle,
   Calendar,
   ChevronDown,
@@ -22,15 +22,17 @@ import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
 import { UomBadge } from '../shared/ui/Badge';
 import { BackButton } from '../shared/ui/BackButton';
 import { DatePeriodFilter, filterByPeriod, PeriodFilterMode } from '../shared/ui/DatePeriodFilter';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface MovementsPageProps {
   onGoBack?: () => void;
 }
 
 export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
+  const { isMobile, isCompact } = useViewport();
   const [activeView, setActiveView] = useState<'TABLE' | 'ANALYTICS'>('TABLE');
   const [flowFilter, setFlowFilter] = useState<'ALL' | 'OUT' | 'IN' | 'TRANSFER'>('ALL');
-  const [channelFilter, setChannelFilter] = useState<'ALL' | 'SHOPEE' | 'WHATSAPP' | 'CHINA_INVOICE'>('ALL');
+  const [channelFilter, setChannelFilter] = useState<'ALL' | 'SHOPEE' | 'KYTE' | 'CHINA_INVOICE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Date Filtering states
@@ -96,12 +98,14 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
           gap: '12px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          {onGoBack && <BackButton onClick={onGoBack} />}
-          <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.025em' }}>
-            Movimentações
-          </h1>
-        </div>
+        {!isMobile && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            {onGoBack && <BackButton onClick={onGoBack} />}
+            <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.025em' }}>
+              Movimentações
+            </h1>
+          </div>
+        )}
 
         {/* View Mode Toggle, Filtro de Período & Export */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -187,7 +191,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
       </div>
 
       {/* 2. Top Metric Cards (Design Limpo e Sofisticado) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(210px, 1fr))', gap: isMobile ? '10px' : '12px' }}>
         {/* Card 1: Total Saídas */}
         <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
@@ -214,7 +218,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
               {totalOutUnits.toLocaleString('pt-BR')} <span style={{ fontSize: '11px', fontWeight: 400, color: 'var(--text-muted)' }}>un</span>
             </div>
             <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-              Expedição Shopee & WhatsApp
+              Expedição Shopee & Kyte
             </div>
           </div>
         </div>
@@ -342,6 +346,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
           >
             {/* Left: Abas Segmentadas de Fluxo */}
             <div
+              className="hb-hide-scrollbar"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -350,6 +355,8 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
                 borderRadius: 'var(--radius-pill)',
                 border: '1px solid var(--border-light)',
                 gap: '2px',
+                overflowX: 'auto',
+                maxWidth: '100%',
               }}
             >
               {[
@@ -441,7 +448,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
                   borderRadius: 'var(--radius-pill)',
                   padding: '0 10px',
                   height: '32px',
-                  width: '180px',
+                  width: isMobile ? '100%' : '180px',
                 }}
               >
                 <Search size={12} color="var(--text-muted)" style={{ flexShrink: 0 }} />
@@ -492,13 +499,98 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
               >
                 <option value="ALL">Todos os Canais</option>
                 <option value="SHOPEE">Shopee</option>
-                <option value="WHATSAPP">WhatsApp</option>
+                <option value="KYTE">Kyte</option>
                 <option value="CHINA_INVOICE">Invoices China</option>
               </select>
             </div>
           </div>
 
-          {/* Tabela Estática 100% (Sem barra de rolagem horizontal desnecessária) */}
+          {/* Mobile Stacked Cards vs Tablet/Desktop Table */}
+          {isMobile ? (
+            <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-surface)' }}>
+              {filteredMovements.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '32px 12px', color: 'var(--text-muted)', fontSize: '12.5px' }}>
+                  Nenhuma movimentação encontrada para o período selecionado.
+                </div>
+              ) : (
+                filteredMovements.map((mov) => {
+                  const isOut = mov.movement_type === 'OUT_ORDER';
+                  const isIn = mov.movement_type === 'IN_INVOICE';
+                  const isTransfer = mov.movement_type === 'TRANSFER';
+                  return (
+                    <div
+                      key={mov.id}
+                      style={{
+                        padding: '12px',
+                        borderRadius: '10px',
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border-light)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: 'var(--bg-surface-hover)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border-light)',
+                          }}
+                        >
+                          {isOut && <ArrowUpRight size={11} />}
+                          {isIn && <ArrowDownLeft size={11} />}
+                          {isTransfer && <ArrowLeftRight size={11} />}
+                          <span>{isOut ? 'Saída' : isIn ? 'Entrada' : 'Transferência'}</span>
+                        </span>
+                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          {mov.created_at} • {mov.exact_time.includes('às') ? mov.exact_time.split('às')[1].trim().slice(0, 5) : mov.exact_time.slice(0, 5)}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                            {mov.product_name}
+                          </div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            SKU: {mov.variant_sku || 'N/A'} {mov.order_number ? `• ${mov.order_number}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                          <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            {mov.quantity_units.toLocaleString('pt-BR')}
+                          </span>
+                          <UomBadge uom={mov.uom_detected} />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px', color: 'var(--text-secondary)', paddingTop: '6px', borderTop: '1px dashed var(--border-light)' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {isTransfer
+                            ? `${mov.from_location_code?.replace(/Galpão \d+ • /g, '')} → ${mov.to_location_code?.replace(/Galpão \d+ • /g, '')}`
+                            : isOut
+                            ? `De: ${mov.from_location_code?.replace(/Galpão \d+ • /g, '')}`
+                            : `Para: ${mov.to_location_code?.replace(/Galpão \d+ • /g, '')}`}
+                        </span>
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)', flexShrink: 0 }}>
+                          {mov.user_name.replace(/ \(Admin\)|\(Operador\)/g, '')}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+          <div style={{ width: '100%', overflowX: 'auto' }}>
           <table
             className="hb-table"
             style={{
@@ -625,7 +717,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
                                   border: '1px solid var(--border-light)',
                                 }}
                               >
-                                {mov.channel === 'SHOPEE' ? 'Shopee' : 'WhatsApp'}
+                                {mov.channel === 'SHOPEE' ? 'Shopee' : 'Kyte'}
                               </span>
                               <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
                                 {mov.order_number}
@@ -723,11 +815,13 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
               )}
             </tbody>
           </table>
+          </div>
+          )}
         </div>
       ) : (
         /* 4. Sales Velocity & ABC Analysis View (Mais Vendidos vs Menos Vendidos) */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(320px, 1fr)', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.2fr) minmax(320px, 1fr)', gap: '16px' }}>
             {/* Left Card: Ranking dos Mais Vendidos */}
             <div className="card" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
@@ -738,7 +832,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
                   </h3>
                 </div>
                 <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', margin: 0 }}>
-                  Velocidade diária de saída em pedidos multicanal (Shopee & WhatsApp)
+                  Velocidade diária de saída em pedidos multicanal (Shopee & Kyte)
                 </p>
               </div>
 
@@ -914,8 +1008,8 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11.5px' }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <Smartphone size={12} color="#16A34A" />
-                    <span style={{ color: 'var(--text-secondary)' }}>WhatsApp Direto:</span>
+                    <Receipt size={12} color="var(--text-secondary)" />
+                    <span style={{ color: 'var(--text-secondary)' }}>Catálogo Kyte:</span>
                   </span>
                   <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>32% (909 un)</span>
                 </div>

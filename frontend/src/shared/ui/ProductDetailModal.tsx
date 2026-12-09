@@ -3,6 +3,8 @@ import { X, MapPin, Boxes, Edit2, Trash2, ArrowRightLeft, Barcode } from 'lucide
 import type { Product, ProductVariant, ProductUom } from '../types';
 import { ProductThumb } from './ProductThumb';
 import { HashtagSwatch } from './HashtagSwatch';
+import { BackButton } from './BackButton';
+import { useViewport } from '../hooks/useViewport';
 
 export interface ProductDetailModalProps {
   isOpen: boolean;
@@ -25,6 +27,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onEditProduct,
   onDeleteProduct,
 }) => {
+  const { isMobile } = useViewport();
   const [zoomImage, setZoomImage] = useState<{ url: string; title: string } | null>(null);
 
   if (!isOpen || !prod) return null;
@@ -61,46 +64,69 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          zIndex: 100,
-          padding: '16px',
+          zIndex: 1050,
+          padding: isMobile ? '0' : '16px',
         }}
       >
         <div
-          className="card"
+          className={isMobile ? 'hb-mobile-fullscreen' : 'card'}
           onClick={(e) => e.stopPropagation()}
           style={{
             width: '100%',
-            maxWidth: '580px',
-            maxHeight: '90vh',
-            overflowY: 'auto',
-            borderRadius: '16px',
+            maxWidth: isMobile ? '100%' : '540px',
+            maxHeight: isMobile ? '100dvh' : '88vh',
+            height: isMobile ? '100dvh' : 'auto',
+            overflowY: isMobile ? 'hidden' : 'auto',
+            borderRadius: isMobile ? '0' : '14px',
             background: 'var(--bg-card)',
-            border: '1px solid var(--border-light)',
-            boxShadow: 'var(--shadow-lg)',
-            padding: '24px',
+            border: isMobile ? 'none' : '1px solid var(--border-light)',
+            boxShadow: isMobile ? 'none' : '0 20px 50px rgba(0,0,0,0.16)',
+            padding: isMobile ? '0' : '22px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '18px',
+            gap: isMobile ? '0' : '16px',
             textAlign: 'left',
           }}
         >
+          {/* Mobile Fixed Top Bar with modern circular BackButton */}
+          {isMobile && (
+            <div className="hb-mobile-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />
+                <span style={{ fontSize: '16.5px', fontWeight: 700, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
+                  Detalhes do Produto
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div
+            style={{
+              flex: 1,
+              overflowY: isMobile ? 'auto' : 'visible',
+              padding: isMobile ? '20px 18px' : '0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '18px',
+            }}
+          >
           {/* Cabeçalho do Produto / SKU Individual */}
           <div
             style={{
               display: 'flex',
               alignItems: 'flex-start',
               justifyContent: 'space-between',
-              gap: '16px',
-              paddingBottom: '16px',
+              gap: '14px',
+              paddingBottom: '14px',
               borderBottom: '1px solid var(--border-light)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '12px' : '16px', minWidth: 0, flex: 1 }}>
               <ProductThumb
                 src={varImage}
                 alt={v.variant_sku}
                 hexColor={v.hex_color}
-                size={76}
+                size={isMobile ? 64 : 76}
                 onClickImage={
                   varImage
                     ? () => setZoomImage({ url: varImage, title: `${prod.name_pt} (${v.variant_sku})` })
@@ -109,11 +135,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               />
 
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   <span
                     style={{
                       fontFamily: 'var(--font-mono)',
-                      fontSize: '12.5px',
+                      fontSize: '12px',
                       fontWeight: 800,
                       color: '#FFFFFF',
                       background: 'var(--helen-black)',
@@ -125,9 +151,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                   <span
                     style={{
-                      fontSize: '11.5px',
+                      fontSize: '11px',
                       fontWeight: 600,
-                      padding: '3px 9px',
+                      padding: '3px 8px',
                       borderRadius: '6px',
                       background: 'var(--bg-surface)',
                       border: '1px solid var(--border-light)',
@@ -146,49 +172,56 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   )}
                 </div>
 
-                <h2 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: '8px 0 0' }}>
+                <h2 style={{ fontSize: isMobile ? '15.5px' : '16.5px', fontWeight: 600, color: 'var(--text-primary)', margin: '8px 0 0', lineHeight: 1.3 }}>
                   {prod.name_pt}
                 </h2>
 
-                {(v.aroma_flavor || v.color_tone) && (
-                  <div
-                    style={{
-                      fontSize: '13px',
-                      color: 'var(--text-secondary)',
-                      marginTop: '4px',
-                      lineHeight: 1.45,
-                      fontWeight: 500,
-                    }}
-                  >
-                    {v.aroma_flavor || v.color_tone}
-                  </div>
-                )}
+                {(v.aroma_flavor || v.color_tone) &&
+                  (v.aroma_flavor || v.color_tone) !== prod.name_pt && (
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        color: 'var(--text-secondary)',
+                        marginTop: '3px',
+                        lineHeight: 1.35,
+                        fontWeight: 400,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {v.aroma_flavor || v.color_tone}
+                    </div>
+                  )}
               </div>
             </div>
 
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={onClose}
-              style={{ width: '34px', height: '34px', padding: 0, borderRadius: '50%', flexShrink: 0 }}
-            >
-              <X size={18} />
-            </button>
+            {!isMobile && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onClose}
+                style={{ width: '34px', height: '34px', padding: 0, borderRadius: '50%', flexShrink: 0 }}
+              >
+                <X size={18} />
+              </button>
+            )}
           </div>
 
-          {/* Grade de Informações Deste SKU */}
+          {/* Grade de Informações Deste SKU (minmax(0, 1fr) evita estouro horizontal no mobile) */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(2, 1fr)',
-              gap: '12px',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: isMobile ? '10px' : '12px',
             }}
           >
             {/* Estoque */}
             <div
               style={{
-                padding: '14px 16px',
-                borderRadius: '10px',
+                minWidth: 0,
+                padding: isMobile ? '14px' : '14px 16px',
+                borderRadius: '12px',
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-light)',
               }}
@@ -206,11 +239,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
               <div
                 style={{
-                  fontSize: '20px',
-                  fontWeight: 800,
-                  color: isVarOut ? 'var(--color-danger)' : '#10B981',
+                  fontSize: '18px',
+                  fontWeight: 700,
+                  color: isVarOut ? 'var(--color-danger)' : 'var(--text-primary)',
                   marginTop: '4px',
-                  lineHeight: 1.15,
+                  lineHeight: 1.2,
                 }}
               >
                 {isVarOut
@@ -224,8 +257,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {/* Caixas & Embalagem */}
             <div
               style={{
-                padding: '14px 16px',
-                borderRadius: '10px',
+                minWidth: 0,
+                padding: isMobile ? '14px' : '14px 16px',
+                borderRadius: '12px',
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-light)',
               }}
@@ -243,8 +277,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
               <div
                 style={{
-                  fontSize: '15px',
-                  fontWeight: 800,
+                  fontSize: '14.5px',
+                  fontWeight: 600,
                   color: 'var(--text-primary)',
                   marginTop: '4px',
                   display: 'flex',
@@ -259,20 +293,30 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 {v.is_mixed_box && (
                   <span
                     style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
+                      fontSize: '10.5px',
+                      fontWeight: 600,
                       padding: '2px 7px',
                       borderRadius: '5px',
-                      background: 'rgba(245, 158, 11, 0.14)',
-                      color: '#D97706',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      color: 'var(--text-secondary)',
                     }}
                   >
-                    + 1 Caixa Mista
+                    + Caixa Mista
                   </span>
                 )}
               </div>
               {v.packaging_info && (
-                <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    color: 'var(--text-muted)',
+                    marginTop: '3px',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
                   {v.packaging_info}
                 </div>
               )}
@@ -281,8 +325,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {/* Endereçamento */}
             <div
               style={{
-                padding: '14px 16px',
-                borderRadius: '10px',
+                minWidth: 0,
+                padding: isMobile ? '14px' : '14px 16px',
+                borderRadius: '12px',
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-light)',
               }}
@@ -300,17 +345,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
               <div
                 style={{
-                  fontSize: '14px',
-                  fontWeight: 800,
-                  color: 'var(--helen-red)',
-                  marginTop: '5px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginTop: '6px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
                   gap: '5px',
+                  lineHeight: 1.35,
                 }}
               >
-                <MapPin size={14} />
-                <span>
+                <MapPin size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span style={{ wordBreak: 'break-word' }}>
                   {v.warehouse_code || 'DEP1'} • Rua {v.aisle || 'A'}-{v.shelf || '01'} ({v.level || 'N1'})
                 </span>
               </div>
@@ -319,8 +365,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {/* Numeração das Caixas */}
             <div
               style={{
-                padding: '14px 16px',
-                borderRadius: '10px',
+                minWidth: 0,
+                padding: isMobile ? '14px' : '14px 16px',
+                borderRadius: '12px',
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-light)',
               }}
@@ -338,17 +385,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
               <div
                 style={{
-                  fontSize: '14px',
-                  fontWeight: 800,
+                  fontSize: '13px',
+                  fontWeight: 600,
                   color: 'var(--text-primary)',
-                  marginTop: '5px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
+                  marginTop: '6px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
                   gap: '5px',
+                  lineHeight: 1.35,
                 }}
               >
-                <Boxes size={14} color="var(--text-secondary)" />
-                <span>{v.box_numbers ? `Cx #${v.box_numbers}` : 'Não informado'}</span>
+                <Boxes size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span style={{ wordBreak: 'break-word' }}>{v.box_numbers ? `Cx #${v.box_numbers}` : v.factory_barcode ? `EAN ${v.factory_barcode}` : 'Não informado'}</span>
               </div>
               {v.container_date && (
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
@@ -357,67 +405,79 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
             </div>
           </div>
+          </div>
 
           {/* Rodapé de Ações Exclusivas Deste SKU */}
           <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              paddingTop: '14px',
-              borderTop: '1px solid var(--border-light)',
-              flexWrap: 'wrap',
-            }}
+            className={isMobile ? 'hb-mobile-footer-actions' : undefined}
+            style={
+              isMobile
+                ? undefined
+                : {
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '14px 0 0',
+                    borderTop: '1px solid var(--border-light)',
+                    background: 'transparent',
+                    flexWrap: 'wrap',
+                    flexShrink: 0,
+                  }
+            }
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {onEditProduct && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => {
-                    onClose();
-                    onEditProduct(prod, v);
-                  }}
-                  style={{
-                    borderRadius: '8px',
-                    padding: '7px 12px',
-                    fontSize: '12px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                  }}
-                >
-                  <Edit2 size={13} />
-                  <span>Editar</span>
-                </button>
-              )}
+            {(onEditProduct || onDeleteProduct) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: isMobile ? '100%' : 'auto' }}>
+                {onEditProduct && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => {
+                      onClose();
+                      onEditProduct(prod, v);
+                    }}
+                    style={{
+                      flex: isMobile ? 1 : 'initial',
+                      minHeight: isMobile ? '44px' : '34px',
+                      justifyContent: 'center',
+                      borderRadius: isMobile ? '12px' : '10px',
+                      padding: isMobile ? '0 14px' : '7px 14px',
+                      fontSize: isMobile ? '13px' : '12px',
+                    }}
+                  >
+                    <Edit2 size={14} />
+                    <span>Editar</span>
+                  </button>
+                )}
 
-              {onDeleteProduct && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => {
-                    onClose();
-                    onDeleteProduct(prod, v);
-                  }}
-                  style={{
-                    borderRadius: '8px',
-                    padding: '7px 12px',
-                    fontSize: '12px',
-                    color: 'var(--color-danger)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                  }}
-                >
-                  <Trash2 size={13} />
-                  <span>Excluir</span>
-                </button>
-              )}
-            </div>
+                {onDeleteProduct && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => {
+                      onClose();
+                      onDeleteProduct(prod, v);
+                    }}
+                    style={{
+                      flex: isMobile ? 1 : 'initial',
+                      minHeight: isMobile ? '44px' : '34px',
+                      justifyContent: 'center',
+                      borderRadius: isMobile ? '12px' : '10px',
+                      padding: isMobile ? '0 14px' : '7px 14px',
+                      fontSize: isMobile ? '13px' : '12px',
+                      color: 'var(--color-danger)',
+                      borderColor: isMobile ? 'rgba(220, 38, 38, 0.22)' : 'var(--border-light)',
+                      background: isMobile ? 'rgba(220, 38, 38, 0.04)' : 'var(--bg-card)',
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    <span>Excluir</span>
+                  </button>
+                )}
+              </div>
+            )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: isMobile ? '100%' : 'auto' }}>
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
@@ -426,15 +486,15 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   onOpenRelocateModal(prod, v);
                 }}
                 style={{
-                  borderRadius: '8px',
-                  padding: '7px 14px',
-                  fontSize: '12px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
+                  flex: isMobile ? 1 : 'initial',
+                  minHeight: isMobile ? '46px' : '34px',
+                  justifyContent: 'center',
+                  borderRadius: isMobile ? '12px' : '10px',
+                  padding: isMobile ? '0 16px' : '7px 14px',
+                  fontSize: isMobile ? '13.5px' : '12px',
                 }}
               >
-                <ArrowRightLeft size={13} />
+                <ArrowRightLeft size={14} />
                 <span>Realocar</span>
               </button>
 
@@ -446,15 +506,15 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   onOpenLabelModal(prod, v);
                 }}
                 style={{
-                  borderRadius: '8px',
-                  padding: '7px 14px',
-                  fontSize: '12px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
+                  flex: isMobile ? 1.25 : 'initial',
+                  minHeight: isMobile ? '46px' : '34px',
+                  justifyContent: 'center',
+                  borderRadius: isMobile ? '12px' : '10px',
+                  padding: isMobile ? '0 16px' : '7px 14px',
+                  fontSize: isMobile ? '13.5px' : '12px',
                 }}
               >
-                <Barcode size={13} />
+                <Barcode size={14} />
                 <span>Gerar Etiqueta</span>
               </button>
             </div>
@@ -471,7 +531,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             position: 'fixed',
             inset: 0,
             backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            zIndex: 110,
+            zIndex: 1120,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',

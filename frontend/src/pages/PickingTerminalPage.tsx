@@ -10,12 +10,16 @@ import {
   RotateCcw,
   MapPin,
   Eye,
+  X,
+  Search,
+  Layers,
 } from 'lucide-react';
-import type { Order, OrderDivergence, OrderItem } from '../shared/types';
+import type { Order, OrderDivergence, OrderItem, Product, ProductVariant } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
 import { UomBadge, StatusPill } from '../shared/ui/Badge';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
+import { useViewport } from '../shared/hooks/useViewport';
 
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
@@ -34,6 +38,19 @@ interface ActiveDivergenceAlert {
   matchingItem: OrderItem | null;
 }
 
+interface SharedBarcodeOption {
+  product: Product & { variants: ProductVariant[] };
+  variant: ProductVariant;
+  orderItemIndex: number;
+  orderItem: OrderItem | null;
+}
+
+interface SharedBarcodePrompt {
+  scannedCode: string;
+  familyTitle: string;
+  options: SharedBarcodeOption[];
+}
+
 const PRESET_JUSTIFICATIONS = [
   'Item adicional autorizado pelo cliente',
   'Brinde / Amostra autorizada Helen Color',
@@ -50,6 +67,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const [searchParams, setSearchParams] = useSearchParams();
   const appContext = useApp();
   const { user: currentUser } = useAuth();
+  const { isMobile, isCompact } = useViewport();
   const orders = propOrders || appContext.orders;
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
@@ -88,6 +106,10 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const [justificationReason, setJustificationReason] = useState(PRESET_JUSTIFICATIONS[0]);
   const [customJustificationText, setCustomJustificationText] = useState('');
   const [showDivergenceDrawer, setShowDivergenceDrawer] = useState(false);
+
+  // Shared Chinese EAN Color/Variant Quick-Selector Modal state
+  const [sharedBarcodePrompt, setSharedBarcodePrompt] = useState<SharedBarcodePrompt | null>(null);
+  const [sharedColorSearch, setSharedColorSearch] = useState('');
 
   useEffect(() => {
     if (queryOrderId) {
@@ -149,12 +171,25 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     ? currentOrder.items.every((it) => it.status === 'CHECKED' || it.quantity_scanned >= it.quantity_ordered)
     : false;
 
-  // Auto-focus input when association becomes true
+  // Auto-focus input when association becomes true and no modal is open
   useEffect(() => {
-    if (isAssociatedWithOrder && !divergenceAlert) {
+    if (isAssociatedWithOrder && !divergenceAlert && !sharedBarcodePrompt) {
       barcodeInputRef.current?.focus();
     }
-  }, [isAssociatedWithOrder, divergenceAlert]);
+  }, [isAssociatedWithOrder, divergenceAlert, sharedBarcodePrompt]);
+
+  // Close shared-color selector on Escape
+  useEffect(() => {
+    if (!sharedBarcodePrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSharedBarcodePrompt(null);
+        setSharedColorSearch('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sharedBarcodePrompt]);
 
   const updateOrderInStore = (updatedOrder: Order) => {
     if (appContext.setOrders) {
@@ -162,62 +197,13 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     }
   };
 
-  // Barcode Scanning with Security Divergence Validation
-  const handleScan = (codeToScan: string) => {
-    if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
-    const cleanCode = codeToScan.trim();
-    if (!cleanCode) return;
-
-    // Check if code matches any item in the order
-    const matchingItemIndex = currentOrder.items.findIndex((it) => {
-      const vSku = it.variant_sku.toLowerCase();
-      const code = cleanCode.toLowerCase();
-      if (vSku === code) return true;
-      if (code.includes(vSku)) return true;
-      if (cleanCode === it.id) return true;
-      const prod = appContext.products.find((p) =>
-        p.variants?.some((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku)
-      );
-      if (prod) {
-        const variant = prod.variants?.find((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku);
-        if (variant?.uoms?.some((u) => u.barcode.toLowerCase() === code)) {
-          return true;
-        }
-      }
-      return false;
-    });
-
-    // DIVERGÊNCIA REGRA 1: PRODUTO NÃO RELACIONADO AO PEDIDO
-    if (matchingItemIndex === -1) {
-      audioFeedback.playScanError();
-
-      // Find real product name in catalog if possible
-      let detectedName = `Código [${cleanCode}]`;
-      for (const p of appContext.products) {
-        if (p.sku_helenbox && cleanCode.includes(p.sku_helenbox)) {
-          detectedName = p.name_pt;
-          break;
-        }
-        for (const v of p.variants || []) {
-          if (v.variant_sku && (cleanCode.includes(v.variant_sku) || v.variant_sku === cleanCode)) {
-            detectedName = `${p.name_pt} (${v.color_name || v.aroma_flavor || v.variant_sku})`;
-            break;
-          }
-        }
-      }
-
-      setDivergenceAlert({
-        divergenceType: 'NOT_IN_ORDER',
-        scannedCode: cleanCode,
-        productName: detectedName,
-        matchingItem: null,
-      });
-      setShowJustificationForm(false);
-      setCustomJustificationText('');
-      setBarcodeInput('');
-      return;
-    }
-
+  // Core confirmation for a matched item (used by direct scan AND after choosing color on shared EAN)
+  const commitScannedOrderItem = (
+    matchingItemIndex: number,
+    cleanCode: string,
+    customLabel?: string
+  ) => {
+    if (!currentOrder) return;
     const targetItem = currentOrder.items[matchingItemIndex];
 
     // DIVERGÊNCIA REGRA 2: PRODUTO A MAIS (QUANTIDADE EXCEDIDA)
@@ -226,7 +212,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       setDivergenceAlert({
         divergenceType: 'QUANTITY_EXCEEDED',
         scannedCode: cleanCode,
-        productName: targetItem.product_name,
+        productName: customLabel || targetItem.product_name,
         matchingItem: targetItem,
       });
       setShowJustificationForm(false);
@@ -258,12 +244,164 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
     updateOrderInStore(updatedOrder);
     setFeedbackMessage({
-      text: `✓ Bipado: ${target.product_name} (${target.quantity_scanned}/${target.quantity_ordered})`,
+      text: `✓ Bipado: ${customLabel || target.product_name} (${target.quantity_scanned}/${target.quantity_ordered})`,
       type: 'success',
     });
 
     setBarcodeInput('');
     setTimeout(() => setFeedbackMessage(null), 3000);
+  };
+
+  const findOrderItemIndexForVariant = (
+    order: Order,
+    variant: ProductVariant
+  ): number => {
+    const vSku = variant.variant_sku.toLowerCase();
+    return order.items.findIndex((it) => {
+      if (it.variant_id === variant.id) return true;
+      if (it.variant_sku.toLowerCase() === vSku) return true;
+      if (
+        variant.collection_code &&
+        variant.color_code &&
+        it.collection_code?.toLowerCase() === variant.collection_code.toLowerCase() &&
+        it.color_code?.toLowerCase() === variant.color_code.toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    });
+  };
+
+  const handleSelectSharedVariant = (opt: SharedBarcodeOption) => {
+    if (!sharedBarcodePrompt) return;
+    const scannedCode = sharedBarcodePrompt.scannedCode;
+    const variantLabel = opt.variant.aroma_flavor || opt.variant.color_name || opt.variant.color_code || opt.variant.variant_sku;
+    const displayName = `${opt.product.name_pt} — ${variantLabel}`;
+
+    setSharedBarcodePrompt(null);
+    setSharedColorSearch('');
+
+    if (opt.orderItemIndex === -1) {
+      // Operadora clicou numa cor da mesma família que NÃO está neste pedido -> alerta de divergência!
+      audioFeedback.playScanError();
+      setDivergenceAlert({
+        divergenceType: 'NOT_IN_ORDER',
+        scannedCode,
+        productName: displayName,
+        matchingItem: null,
+      });
+      setShowJustificationForm(false);
+      setCustomJustificationText('');
+      setBarcodeInput('');
+      return;
+    }
+
+    commitScannedOrderItem(opt.orderItemIndex, scannedCode, displayName);
+  };
+
+  // Barcode Scanning with Shared Factory EAN Color Picker & Security Divergence Validation
+  const handleScan = (codeToScan: string) => {
+    if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
+    const cleanCode = codeToScan.trim();
+    if (!cleanCode) return;
+    const lowerCode = cleanCode.toLowerCase();
+
+    // 1. Check if this code is a SHARED factory EAN from China (belongs to 2+ colors/variants)
+    const sharedMatches: SharedBarcodeOption[] = [];
+    for (const prod of appContext.products) {
+      for (const variant of prod.variants || []) {
+        const matchesFactoryEan =
+          variant.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode;
+        if (matchesFactoryEan) {
+          const idx = findOrderItemIndexForVariant(currentOrder, variant);
+          sharedMatches.push({
+            product: prod,
+            variant,
+            orderItemIndex: idx,
+            orderItem: idx >= 0 ? currentOrder.items[idx] : null,
+          });
+        }
+      }
+    }
+
+    if (sharedMatches.length >= 2) {
+      // Sort: items in current order & still pending first -> items in order already checked -> other colors of same family
+      sharedMatches.sort((a, b) => {
+        const score = (opt: SharedBarcodeOption) => {
+          if (opt.orderItem && opt.orderItem.quantity_scanned < opt.orderItem.quantity_ordered) return 0;
+          if (opt.orderItem) return 1;
+          return 2;
+        };
+        return score(a) - score(b);
+      });
+
+      setSharedBarcodePrompt({
+        scannedCode: cleanCode,
+        familyTitle: sharedMatches[0].product.name_pt,
+        options: sharedMatches,
+      });
+      setSharedColorSearch('');
+      setBarcodeInput('');
+      return;
+    }
+
+    // 2. Direct unique scan (unique EAN, SKU, or HelenBox UN-/DZ-/CX- label)
+    const matchingItemIndex = currentOrder.items.findIndex((it) => {
+      const vSku = it.variant_sku.toLowerCase();
+      if (vSku === lowerCode) return true;
+      if (lowerCode.includes(vSku)) return true;
+      if (cleanCode === it.id) return true;
+      const prod = appContext.products.find((p) =>
+        p.variants?.some((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku)
+      );
+      if (prod) {
+        const variant = prod.variants?.find((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku);
+        if (
+          variant?.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode) ||
+          (variant?.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    // DIVERGÊNCIA REGRA 1: PRODUTO NÃO RELACIONADO AO PEDIDO
+    if (matchingItemIndex === -1) {
+      audioFeedback.playScanError();
+
+      // Find real product name in catalog if possible
+      let detectedName = `Código [${cleanCode}]`;
+      for (const p of appContext.products) {
+        if (p.sku_helenbox && lowerCode.includes(p.sku_helenbox.toLowerCase())) {
+          detectedName = p.name_pt;
+          break;
+        }
+        for (const v of p.variants || []) {
+          if (
+            (v.variant_sku && (lowerCode.includes(v.variant_sku.toLowerCase()) || v.variant_sku.toLowerCase() === lowerCode)) ||
+            (v.factory_barcode && v.factory_barcode.toLowerCase() === lowerCode) ||
+            v.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode)
+          ) {
+            detectedName = `${p.name_pt} (${v.color_name || v.aroma_flavor || v.variant_sku})`;
+            break;
+          }
+        }
+      }
+
+      setDivergenceAlert({
+        divergenceType: 'NOT_IN_ORDER',
+        scannedCode: cleanCode,
+        productName: detectedName,
+        matchingItem: null,
+      });
+      setShowJustificationForm(false);
+      setCustomJustificationText('');
+      setBarcodeInput('');
+      return;
+    }
+
+    commitScannedOrderItem(matchingItemIndex, cleanCode);
   };
 
   // Action 1: Discard / Remove Divergent Item (No divergence registered)
@@ -750,16 +888,16 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       <div
         className="card"
         style={{
-          padding: '16px 22px',
+          padding: isMobile ? '14px' : '16px 22px',
           display: 'flex',
           flexWrap: 'wrap',
-          alignItems: 'center',
+          alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: '16px',
+          gap: isMobile ? '12px' : '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <BackButton onClick={onGoBack || (() => navigate('/pedidos'))} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: isMobile ? '1 1 100%' : 'initial' }}>
+          {!isMobile && <BackButton onClick={onGoBack || (() => navigate('/pedidos'))} />}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
             {/* Top Row: Channel Badge, Order Number, Status Pill, Divergence Badge */}
@@ -767,22 +905,19 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
               <span
                 style={{
                   fontSize: '11px',
-                  fontWeight: 800,
-                  letterSpacing: '0.6px',
+                  fontWeight: 600,
+                  letterSpacing: '0.4px',
                   textTransform: 'uppercase',
-                  padding: '3px 10px',
+                  padding: '3px 9px',
                   borderRadius: '6px',
-                  background: currentOrder?.channel === 'SHOPEE' ? '#EE4D2D' : '#25D366',
-                  color: '#FFFFFF',
-                  boxShadow:
-                    currentOrder?.channel === 'SHOPEE'
-                      ? '0 1px 4px rgba(238, 77, 45, 0.25)'
-                      : '0 1px 4px rgba(37, 211, 102, 0.25)',
+                  background: 'var(--bg-surface-hover)',
+                  border: '1px solid var(--border-light)',
+                  color: 'var(--text-primary)',
                   display: 'inline-flex',
                   alignItems: 'center',
                 }}
               >
-                {currentOrder?.channel || 'PEDIDO'}
+                {currentOrder?.channel === 'SHOPEE' ? 'Shopee' : currentOrder?.channel === 'KYTE' ? 'Kyte' : currentOrder?.channel || 'Pedido'}
               </span>
 
               <h1
@@ -948,15 +1083,17 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </div>
         </div>
 
-        {/* Right Side: Professional Progress Metric Pill (replaces the removed dropdown) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+        {/* Right Side: Professional Progress Metric Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', width: isMobile ? '100%' : 'auto' }}>
           <div
             style={{
               display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'flex-end',
-              gap: '2px',
-              padding: '6px 14px',
+              flexDirection: isMobile ? 'row' : 'column',
+              alignItems: isMobile ? 'center' : 'flex-end',
+              justifyContent: isMobile ? 'space-between' : 'flex-start',
+              width: isMobile ? '100%' : 'auto',
+              gap: '4px',
+              padding: isMobile ? '8px 12px' : '6px 14px',
               borderRadius: '10px',
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-light)',
@@ -1099,9 +1236,9 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       )}
 
       {/* Main Grid: Left Scanner Console + Right Order Items List */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: '16px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1.15fr 1fr', gap: isMobile ? '12px' : '16px' }}>
         {/* Left Console: Scanner Input & Progress */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '18px', padding: '22px' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px', padding: isMobile ? '14px' : '22px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Barcode size={18} color="var(--text-primary)" />
@@ -1275,7 +1412,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </div>
 
           {/* Right Console: Order Items List */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '18px' }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: isMobile ? '14px' : '18px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
                 Itens do Pedido ({currentOrder?.items.length})
@@ -1393,25 +1530,27 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             backgroundColor: 'rgba(0, 0, 0, 0.45)',
             backdropFilter: 'blur(3px)',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: isMobile ? 'flex-end' : 'center',
             justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
+            zIndex: 1060,
+            padding: isMobile ? '0' : '16px',
           }}
         >
           <div
-            className="card"
+            className={isMobile ? 'card hb-mobile-sheet' : 'card'}
             style={{
               width: '100%',
-              maxWidth: '520px',
-              borderRadius: '16px',
+              maxWidth: isMobile ? '100%' : '520px',
+              maxHeight: isMobile ? '90dvh' : '90vh',
+              overflowY: 'auto',
+              borderRadius: isMobile ? '20px 20px 0 0' : '16px',
               background: 'var(--bg-card)',
               border: '1px solid var(--border-light)',
               boxShadow: 'var(--shadow-lg)',
-              padding: '24px',
+              padding: isMobile ? '16px 16px calc(18px + env(safe-area-inset-bottom, 0px))' : '24px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '16px',
+              gap: '14px',
             }}
           >
             {/* Alert Header */}
@@ -1622,6 +1761,324 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SELETOR RÁPIDO DE COR / VARIAÇÃO (EAN COMPARTILHADO DA CHINA) */}
+      {sharedBarcodePrompt && (
+        <div
+          onClick={() => {
+            setSharedBarcodePrompt(null);
+            setSharedColorSearch('');
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(17, 24, 39, 0.5)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: isMobile ? 'flex-end' : 'center',
+            justifyContent: 'center',
+            zIndex: 1100,
+            padding: isMobile ? '0' : '20px',
+          }}
+        >
+          <div
+            className={isMobile ? 'hb-mobile-sheet' : undefined}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: isMobile ? '100%' : '560px',
+              maxHeight: isMobile ? '86dvh' : '85vh',
+              borderRadius: isMobile ? '20px 20px 0 0' : '14px',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-hover)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {isMobile && (
+              <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '10px', paddingBottom: '2px', flexShrink: 0 }}>
+                <div style={{ width: '40px', height: '4px', borderRadius: '999px', background: 'var(--border-hover)' }} />
+              </div>
+            )}
+            {/* Cabeçalho Limpo */}
+            <div
+              style={{
+                padding: isMobile ? '12px 16px' : '16px 20px',
+                borderBottom: '1px dashed var(--border-hover)',
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-muted)',
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                >
+                  <Layers size={12} />
+                  <span>EAN COMPARTILHADO • {sharedBarcodePrompt.scannedCode}</span>
+                </div>
+                <h2
+                  style={{
+                    fontSize: '16px',
+                    fontWeight: 700,
+                    color: 'var(--text-primary)',
+                    margin: '4px 0 2px',
+                  }}
+                >
+                  Selecione a cor / modelo que está na mão
+                </h2>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  {sharedBarcodePrompt.familyTitle} ({sharedBarcodePrompt.options.length} opções neste código de barras)
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSharedBarcodePrompt(null);
+                  setSharedColorSearch('');
+                }}
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-light)',
+                  background: 'var(--bg-surface)',
+                  color: 'var(--text-secondary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Busca rápida quando há muitas opções (ex: adesivos / brocas) */}
+            {sharedBarcodePrompt.options.length > 6 && (
+              <div style={{ padding: '12px 20px 0' }}>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={sharedColorSearch}
+                    onChange={(e) => setSharedColorSearch(e.target.value)}
+                    placeholder="Filtrar por cor, número (ex: 3#, branco, nude)..."
+                    style={{
+                      width: '100%',
+                      height: '36px',
+                      padding: '0 12px 0 34px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12.5px',
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <Search
+                    size={14}
+                    color="var(--text-muted)"
+                    style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Lista de Cores / Variações */}
+            <div
+              style={{
+                padding: '14px 20px',
+                overflowY: 'auto',
+                flex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              {sharedBarcodePrompt.options
+                .filter((opt) => {
+                  const q = sharedColorSearch.toLowerCase().trim();
+                  if (!q) return true;
+                  const hay = `${opt.variant.aroma_flavor || ''} ${opt.variant.color_code || ''} ${opt.variant.variant_sku} ${opt.product.name_pt}`.toLowerCase();
+                  return hay.includes(q);
+                })
+                .map((opt) => {
+                  const isInOrder = opt.orderItem !== null;
+                  const isDone = Boolean(
+                    opt.orderItem && opt.orderItem.quantity_scanned >= opt.orderItem.quantity_ordered
+                  );
+                  const displayLabel =
+                    opt.variant.aroma_flavor || opt.variant.color_name || opt.variant.color_code || opt.variant.variant_sku;
+                  const thumb = opt.variant.image_url || opt.product.image_url;
+
+                  return (
+                    <button
+                      key={opt.variant.id}
+                      type="button"
+                      onClick={() => handleSelectSharedVariant(opt)}
+                      style={{
+                        width: '100%',
+                        padding: '10px 14px',
+                        borderRadius: '10px',
+                        border: isInOrder && !isDone ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: isInOrder && !isDone ? 'var(--bg-surface-hover)' : 'var(--bg-card)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'border-color var(--transition-fast)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={displayLabel}
+                            style={{
+                              width: '38px',
+                              height: '38px',
+                              borderRadius: '6px',
+                              objectFit: 'cover',
+                              border: '1px solid var(--border-light)',
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: '38px',
+                              height: '38px',
+                              borderRadius: '6px',
+                              background: 'var(--bg-surface)',
+                              border: '1px solid var(--border-light)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '11px',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              color: 'var(--text-muted)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {opt.variant.color_code || 'SKU'}
+                          </div>
+                        )}
+
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: '13px',
+                              fontWeight: 700,
+                              color: 'var(--text-primary)',
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            {displayLabel}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              fontFamily: 'var(--font-mono)',
+                              color: 'var(--text-muted)',
+                              marginTop: '2px',
+                            }}
+                          >
+                            {opt.variant.variant_sku}
+                            {opt.variant.aisle ? ` • Rua ${opt.variant.aisle}-${opt.variant.shelf || '01'}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ flexShrink: 0, textAlign: 'right' }}>
+                        {isInOrder && opt.orderItem ? (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              fontFamily: 'var(--font-mono)',
+                              padding: '4px 9px',
+                              borderRadius: '6px',
+                              background: isDone ? 'var(--bg-surface)' : 'var(--helen-black)',
+                              color: isDone ? 'var(--text-muted)' : '#FFFFFF',
+                              border: '1px solid var(--border-light)',
+                            }}
+                          >
+                            {isDone
+                              ? `✓ ${opt.orderItem.quantity_scanned}/${opt.orderItem.quantity_ordered}`
+                              : `No pedido • ${opt.orderItem.quantity_scanned}/${opt.orderItem.quantity_ordered}`}
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: '10.5px',
+                              fontWeight: 500,
+                              padding: '3px 8px',
+                              borderRadius: '6px',
+                              background: 'var(--bg-surface)',
+                              color: 'var(--text-muted)',
+                              border: '1px solid var(--border-light)',
+                            }}
+                          >
+                            Fora do pedido
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Rodapé */}
+            <div
+              style={{
+                padding: '12px 20px',
+                borderTop: '1px solid var(--border-light)',
+                background: 'var(--bg-surface)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '11.5px',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <span>Clique na cor exata do produto na sua mão para dar baixa</span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setSharedBarcodePrompt(null);
+                  setSharedColorSearch('');
+                }}
+                style={{ height: '30px', padding: '0 14px', borderRadius: 'var(--radius-pill)', fontSize: '12px' }}
+              >
+                Cancelar (Esc)
+              </button>
+            </div>
           </div>
         </div>
       )}

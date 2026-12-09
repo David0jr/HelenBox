@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { X, Printer, Check, Copy, Tag, Box, Layers, MapPin } from 'lucide-react';
 import type { ProductVariant, ProductUom } from '../types';
+import { BackButton } from './BackButton';
+import { useViewport } from '../hooks/useViewport';
 
 interface BarcodeThermalLabelModalProps {
   isOpen: boolean;
@@ -108,6 +110,7 @@ export const BarcodeThermalLabelModal: React.FC<BarcodeThermalLabelModalProps> =
   variant,
   selectedUom,
 }) => {
+  const { isMobile } = useViewport();
   const [copied, setCopied] = useState(false);
 
   // Determine if product naturally sells by dozen
@@ -178,12 +181,13 @@ export const BarcodeThermalLabelModal: React.FC<BarcodeThermalLabelModalProps> =
   ].filter(Boolean).join(' · ');
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" onClick={onClose} style={{ padding: isMobile ? '0' : undefined, zIndex: 1060 }}>
       <div
-        className="modal-dialog"
+        className={isMobile ? 'hb-mobile-fullscreen' : 'modal-dialog'}
         style={{
-          maxWidth: '560px',
-          maxHeight: '90vh',
+          maxWidth: isMobile ? '100%' : '560px',
+          maxHeight: isMobile ? '100dvh' : '90vh',
+          background: 'var(--bg-card)',
           display: 'flex',
           flexDirection: 'column',
         }}
@@ -192,7 +196,7 @@ export const BarcodeThermalLabelModal: React.FC<BarcodeThermalLabelModalProps> =
         {/* Modal Header (Fixed top) */}
         <div
           style={{
-            padding: '16px 20px',
+            padding: isMobile ? '12px 16px' : '16px 20px',
             borderBottom: '1px solid var(--border-light)',
             display: 'flex',
             alignItems: 'center',
@@ -201,39 +205,47 @@ export const BarcodeThermalLabelModal: React.FC<BarcodeThermalLabelModalProps> =
             flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '10px',
-                background: 'rgba(229, 30, 43, 0.08)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--helen-red)',
-                flexShrink: 0,
-              }}
-            >
-              <Tag size={18} />
-            </div>
-            <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+            {isMobile ? (
+              <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />
+            ) : (
+              <div
+                style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  background: 'rgba(229, 30, 43, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--helen-red)',
+                  flexShrink: 0,
+                }}
+              >
+                <Tag size={18} />
+              </div>
+            )}
+            <div style={{ minWidth: 0 }}>
               <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                Etiqueta Térmica de Identificação
+                Etiqueta Térmica
               </h3>
-              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', margin: 0 }}>
-                Padrão Helen Color para impressoras térmicas (Zebra, Elgin, Argox)
-              </p>
+              {!isMobile && (
+                <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', margin: 0 }}>
+                  Padrão Helen Color para impressoras térmicas (Zebra, Elgin, Argox)
+                </p>
+              )}
             </div>
           </div>
-          <button
-            className="btn btn-ghost"
-            onClick={onClose}
-            style={{ padding: '6px', borderRadius: '50%' }}
-            title="Fechar (Esc)"
-          >
-            <X size={18} />
-          </button>
+          {!isMobile && (
+            <button
+              className="btn btn-ghost"
+              onClick={onClose}
+              style={{ padding: '6px', borderRadius: '50%' }}
+              title="Fechar (Esc)"
+            >
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         {/* Modal Scrollable Body */}
@@ -241,7 +253,7 @@ export const BarcodeThermalLabelModal: React.FC<BarcodeThermalLabelModalProps> =
           style={{
             flex: 1,
             overflowY: 'auto',
-            padding: '18px 20px',
+            padding: isMobile ? '14px' : '18px 20px',
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',

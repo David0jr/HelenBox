@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { X, ArrowRightLeft, Check, AlertCircle } from 'lucide-react';
 import type { ProductVariant } from '../../shared/types';
+import { BackButton } from '../../shared/ui/BackButton';
+import { useViewport } from '../../shared/hooks/useViewport';
 
 interface QuickRelocateModalProps {
   isOpen: boolean;
@@ -17,6 +19,7 @@ export const QuickRelocateModal: React.FC<QuickRelocateModalProps> = ({
   productName,
   onRelocateSuccess,
 }) => {
+  const { isMobile } = useViewport();
   const [destWarehouse, setDestWarehouse] = useState<'DEP1' | 'DEP2'>('DEP1');
   const [destAisle, setDestAisle] = useState('B');
   const [destShelf, setDestShelf] = useState('02');
@@ -41,53 +44,68 @@ export const QuickRelocateModal: React.FC<QuickRelocateModalProps> = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" onClick={onClose} style={{ padding: isMobile ? '0' : undefined, zIndex: 1060 }}>
       <div
-        className="modal-dialog"
-        style={{ maxWidth: '520px' }}
+        className={isMobile ? 'hb-mobile-fullscreen' : 'modal-dialog'}
+        style={{
+          maxWidth: isMobile ? '100%' : '520px',
+          background: 'var(--bg-card)',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
           style={{
-            padding: '16px 20px',
+            padding: isMobile ? '12px 16px' : '16px 20px',
             borderBottom: '1px solid var(--border-light)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '8px',
-                background: 'var(--helen-red-light)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--helen-red)',
-              }}
-            >
-              <ArrowRightLeft size={18} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+            {isMobile ? (
+              <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />
+            ) : (
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  background: 'var(--helen-red-light)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--helen-red)',
+                  flexShrink: 0,
+                }}
+              >
+                <ArrowRightLeft size={18} />
+              </div>
+            )}
+            <div style={{ minWidth: 0 }}>
+              <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0 }}>
                 Realocação Ágil de Estoque
               </h3>
-              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                Transferência física sem bloqueio de vendas (Estoque Disponível 24/7)
-              </p>
+              {!isMobile && (
+                <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', margin: 0 }}>
+                  Transferência física sem bloqueio de vendas (Estoque Disponível 24/7)
+                </p>
+              )}
             </div>
           </div>
-          <button className="btn btn-ghost" onClick={onClose} style={{ padding: '6px' }}>
-            <X size={18} />
-          </button>
+          {!isMobile && (
+            <button className="btn btn-ghost" onClick={onClose} style={{ padding: '6px' }}>
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleConfirm} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <form onSubmit={handleConfirm} style={{ padding: isMobile ? '16px 14px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', flex: 1 }}>
           {/* Target Product Summary */}
           <div
             style={{
@@ -153,7 +171,7 @@ export const QuickRelocateModal: React.FC<QuickRelocateModalProps> = ({
           </div>
 
           {/* Coordinates grid (Aisle, Shelf, Level) */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr 1fr', gap: '10px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
                 Rua / Corredor:

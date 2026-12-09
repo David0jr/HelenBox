@@ -10,11 +10,13 @@ import {
   UserCheck,
   AlertTriangle,
   Calendar,
+  Receipt,
 } from 'lucide-react';
 import type { ActionAuditLog } from '../shared/types';
 import { BackButton } from '../shared/ui/BackButton';
 import { useApp } from '../app/context/AppContext';
 import { DatePeriodFilter, filterByPeriod, PeriodFilterMode } from '../shared/ui/DatePeriodFilter';
+import { useViewport } from '../shared/hooks/useViewport';
 
 interface SecurityLogsPageProps {
   logs?: ActionAuditLog[];
@@ -23,6 +25,7 @@ interface SecurityLogsPageProps {
 
 export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLogs, onGoBack }) => {
   const appContext = useApp();
+  const { isMobile } = useViewport();
   const logs = propLogs || appContext.logs;
 
   const [filterAction, setFilterAction] = useState('ALL');
@@ -68,6 +71,8 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
           return { icon: <Search size={12} color="var(--text-secondary)" />, label: 'Consulta Saldo' };
         case 'INVOICE_IMPORT':
           return { icon: <FileSpreadsheet size={12} color="var(--text-secondary)" />, label: 'Importação CN' };
+        case 'KYTE_IMPORT':
+          return { icon: <Receipt size={12} color="var(--text-secondary)" />, label: 'Pedido Kyte' };
         case 'CREATE_PRODUCT':
           return { icon: <Shield size={12} color="var(--text-secondary)" />, label: 'Cadastro SKU' };
         case 'LOGIN':
@@ -110,13 +115,15 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        {onGoBack && <BackButton onClick={onGoBack} />}
-        <h1 style={{ fontSize: '20px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.025em', margin: 0 }}>
-          Auditoria
-        </h1>
-      </div>
+      {/* Header (desktop/tablet only; mobile uses App Bar) */}
+      {!isMobile && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          {onGoBack && <BackButton onClick={onGoBack} />}
+          <h1 style={{ fontSize: '20px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.025em', margin: 0 }}>
+            Auditoria
+          </h1>
+        </div>
+      )}
 
       {/* Filters Bar */}
       <div
@@ -156,6 +163,7 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
             <option value="RELOCATE">Realocação de Carga</option>
             <option value="SEARCH">Consultas de Estoque</option>
             <option value="INVOICE_IMPORT">Importação de Invoice</option>
+            <option value="KYTE_IMPORT">Importação Kyte</option>
             <option value="CREATE_PRODUCT">Cadastro de Produtos</option>
             <option value="LOGIN">Sessão & Acesso</option>
           </select>
@@ -190,11 +198,11 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
         </div>
 
         {/* Count & Search Box */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', width: isMobile ? '100%' : 'auto' }}>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>
             {filteredLogs.length} {filteredLogs.length === 1 ? 'registro' : 'registros'}
           </span>
-          <div style={{ position: 'relative', width: '280px' }}>
+          <div style={{ position: 'relative', width: isMobile ? '100%' : '280px' }}>
             <input
               type="text"
               placeholder="Filtrar por operador, termo ou detalhe..."
@@ -221,7 +229,55 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
         </div>
       </div>
 
-      {/* Audit Log Table */}
+      {/* Audit Log Mobile Cards vs Desktop/Tablet Table */}
+      {isMobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {filteredLogs.length === 0 ? (
+            <div className="card" style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)' }}>
+              <History size={28} style={{ margin: '0 auto 8px', opacity: 0.4, display: 'block' }} />
+              <p style={{ margin: 0, fontSize: '13px', fontWeight: 500 }}>
+                Nenhum log de auditoria encontrado para os filtros selecionados.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="btn btn-secondary"
+                  style={{ marginTop: '12px', fontSize: '12px', padding: '6px 14px' }}
+                >
+                  Limpar Filtros
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredLogs.map((log) => (
+              <div
+                key={log.id}
+                className="card"
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  {getActionBadge(log.action_type)}
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{log.created_at}</span>
+                </div>
+                <div style={{ fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                  {log.details || (log.query_term ? `Termo pesquisado: "${log.query_term}"` : '—')}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11.5px', color: 'var(--text-secondary)', paddingTop: '6px', borderTop: '1px dashed var(--border-light)' }}>
+                  <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{log.user_name}</span>
+                  <span>{log.location || log.target_id || '—'}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
       <div className="table-container">
         <table className="hb-table">
           <thead>
@@ -287,6 +343,7 @@ export const SecurityLogsPage: React.FC<SecurityLogsPageProps> = ({ logs: propLo
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 };
