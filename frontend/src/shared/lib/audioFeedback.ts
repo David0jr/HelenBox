@@ -17,6 +17,23 @@ class AudioFeedbackManager {
     return this.ctx;
   }
 
+  // Unlock AudioContext on explicit user gesture (required by iOS Safari before async camera scans)
+  unlock(): void {
+    try {
+      const ctx = this.getContext();
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch {
+      // ignore unlock errors
+    }
+  }
+
   // Crisp barcode scanner double-beep
   playScanSuccess(): void {
     try {

@@ -649,6 +649,21 @@ h1, h2, h3, h4, h5, h6 {
   }
 }
 
+@keyframes hbScanLaser {
+  0% {
+    top: 12%;
+    opacity: 0.4;
+  }
+  50% {
+    top: 86%;
+    opacity: 1;
+  }
+  100% {
+    top: 12%;
+    opacity: 0.4;
+  }
+}
+
 /* Mobile Auth & Modal Overrides (placed after global modal rules) */
 @media (max-width: 860px) {
   .login-left-brand {

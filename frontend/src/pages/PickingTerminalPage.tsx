@@ -13,12 +13,14 @@ import {
   X,
   Search,
   Layers,
+  Camera,
 } from 'lucide-react';
 import type { Order, OrderDivergence, OrderItem, Product, ProductVariant } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
 import { UomBadge, StatusPill } from '../shared/ui/Badge';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
+import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
 import { useViewport } from '../shared/hooks/useViewport';
 
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -110,6 +112,55 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   // Shared Chinese EAN Color/Variant Quick-Selector Modal state
   const [sharedBarcodePrompt, setSharedBarcodePrompt] = useState<SharedBarcodePrompt | null>(null);
   const [sharedColorSearch, setSharedColorSearch] = useState('');
+
+  // High-Speed Camera Barcode Scanner Modal state
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [isLookupCameraOpen, setIsLookupCameraOpen] = useState(false);
+  const [lookupFeedback, setLookupFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
+
+  const handleOpenPickingCamera = () => {
+    audioFeedback.unlock();
+    setIsCameraOpen(true);
+  };
+
+  const handleOpenLookupCamera = () => {
+    audioFeedback.unlock();
+    setLookupFeedback(null);
+    setIsLookupCameraOpen(true);
+  };
+
+  // Instant product lookup when scanning any box/barcode without an active order
+  const handleLookupCameraDetected = (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+
+    for (const prod of appContext.products) {
+      for (const variant of prod.variants || []) {
+        const isMatch =
+          variant.variant_sku.toLowerCase() === lower ||
+          (variant.factory_barcode && variant.factory_barcode.toLowerCase() === lower) ||
+          variant.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
+          prod.sku_helenbox.toLowerCase() === lower ||
+          prod.supplier_code.toLowerCase() === lower;
+
+        if (isMatch) {
+          audioFeedback.playScanSuccess();
+          setIsLookupCameraOpen(false);
+          setLookupFeedback(null);
+          appContext.openDetailModal(prod, variant);
+          return;
+        }
+      }
+    }
+
+    audioFeedback.playScanError();
+    setLookupFeedback({
+      text: `Código "${clean}" não encontrado no catálogo HelenBox.`,
+      type: 'error',
+    });
+    setTimeout(() => setLookupFeedback(null), 3200);
+  };
 
   useEffect(() => {
     if (queryOrderId) {
@@ -858,26 +909,58 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => navigate('/pedidos')}
-            style={{
-              borderRadius: 'var(--radius-pill)',
-              padding: '9px 24px',
-              fontSize: '13px',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              marginTop: '4px',
-            }}
-          >
-            <span>Ir para a Esteira de Pedidos</span>
-            <ArrowRight size={14} />
-          </button>
+          <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '10px', width: isMobile ? '100%' : 'auto', marginTop: '6px' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleOpenLookupCamera}
+              style={{
+                borderRadius: 'var(--radius-pill)',
+                minHeight: '44px',
+                padding: '10px 24px',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
+            >
+              <Camera size={16} />
+              <span>Consultar Produto pela Câmera</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => navigate('/pedidos')}
+              style={{
+                borderRadius: 'var(--radius-pill)',
+                minHeight: '44px',
+                padding: '10px 24px',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
+            >
+              <span>Ir para a Esteira de Pedidos</span>
+              <ArrowRight size={14} />
+            </button>
+          </div>
         </div>
+
+        <CameraBarcodeScannerModal
+          isOpen={isLookupCameraOpen}
+          onClose={() => setIsLookupCameraOpen(false)}
+          onDetected={handleLookupCameraDetected}
+          mode="lookup"
+          subtitle="Consulta Rápida de Estoque"
+          feedback={lookupFeedback}
+          onSwitchToManual={() => navigate('/produtos')}
+        />
       </div>
     );
   }
@@ -1251,6 +1334,26 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             </span>
           </div>
 
+          {/* Prominent Camera Scanner Trigger (Shopee-speed live camera reading) */}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleOpenPickingCamera}
+            style={{
+              width: '100%',
+              minHeight: '48px',
+              borderRadius: '14px',
+              fontSize: '14px',
+              fontWeight: 700,
+              justifyContent: 'center',
+              gap: '9px',
+              boxShadow: '0 4px 14px rgba(17, 24, 39, 0.14)',
+            }}
+          >
+            <Camera size={18} />
+            <span>Ler Código de Barras / QR com a Câmera</span>
+          </button>
+
           {/* Scanner Form */}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div style={{ position: 'relative' }}>
@@ -1532,7 +1635,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             display: 'flex',
             alignItems: isMobile ? 'flex-end' : 'center',
             justifyContent: 'center',
-            zIndex: 1060,
+            zIndex: 1110,
             padding: isMobile ? '0' : '16px',
           }}
         >
@@ -2082,6 +2185,23 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* HIGH-SPEED SHOPEE-STYLE CAMERA BARCODE & QR SCANNER */}
+      <CameraBarcodeScannerModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={(code) => handleScan(code)}
+        mode="picking"
+        subtitle={
+          currentOrder
+            ? `${currentOrder.order_number} · ${currentOrder.customer_name}`
+            : 'Leitor de Bipagem'
+        }
+        progressCurrent={totalScannedUnits}
+        progressTotal={totalOrderedUnits}
+        feedback={feedbackMessage}
+        paused={Boolean(sharedBarcodePrompt || divergenceAlert)}
+      />
     </div>
   );
 };

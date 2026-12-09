@@ -15,12 +15,15 @@ import {
   Edit2,
   Trash2,
   Check,
+  Camera,
 } from 'lucide-react';
 import type { Product, ProductVariant, ProductUom } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
 import { BackButton } from '../shared/ui/BackButton';
 import { ProductThumb } from '../shared/ui/ProductThumb';
 import { ProductDetailModal } from '../shared/ui/ProductDetailModal';
+import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
+import { audioFeedback } from '../shared/lib/audioFeedback';
 import { useNavigate } from 'react-router-dom';
 import { useViewport } from '../shared/hooks/useViewport';
 
@@ -53,7 +56,59 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [filterText, setFilterText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+  const [isScanCameraOpen, setIsScanCameraOpen] = useState(false);
+  const [scanCameraFeedback, setScanCameraFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
   const PAGE_SIZE = 40;
+
+  const handleOpenCatalogScanner = () => {
+    audioFeedback.unlock();
+    setScanCameraFeedback(null);
+    setIsScanCameraOpen(true);
+  };
+
+  const handleCatalogBarcodeDetected = (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+
+    // Find all matching variants (exact SKU, HelenBox UoM barcode, or shared Chinese factory EAN)
+    const exactMatches: { product: Product & { variants: ProductVariant[] }; variant: ProductVariant }[] = [];
+    for (const prod of products) {
+      for (const v of prod.variants || []) {
+        if (
+          v.variant_sku.toLowerCase() === lower ||
+          (v.factory_barcode && v.factory_barcode.toLowerCase() === lower) ||
+          v.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
+          prod.sku_helenbox.toLowerCase() === lower ||
+          prod.supplier_code.toLowerCase() === lower
+        ) {
+          exactMatches.push({ product: prod, variant: v });
+        }
+      }
+    }
+
+    if (exactMatches.length === 1) {
+      audioFeedback.playScanSuccess();
+      setIsScanCameraOpen(false);
+      setSelectedVariantModal(exactMatches[0]);
+      return;
+    }
+
+    if (exactMatches.length > 1) {
+      audioFeedback.playScanSuccess();
+      setIsScanCameraOpen(false);
+      // Shared factory barcode across multiple colors -> filter catalog immediately to show all variants of that family
+      setFilterText(exactMatches[0].product.supplier_code || exactMatches[0].product.sku_helenbox);
+      return;
+    }
+
+    audioFeedback.playScanError();
+    setScanCameraFeedback({
+      text: `Código "${clean}" não encontrado no catálogo.`,
+      type: 'error',
+    });
+    setTimeout(() => setScanCameraFeedback(null), 3000);
+  };
 
   useEffect(() => {
     setCurrentPage(1);
@@ -453,7 +508,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               style={{
                 width: '100%',
                 height: '40px',
-                padding: '0 16px 0 38px',
+                padding: '0 44px 0 38px',
                 borderRadius: 'var(--radius-pill)',
                 border: '1px solid var(--border-light)',
                 background: 'var(--bg-input)',
@@ -467,6 +522,30 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               color="var(--text-muted)"
               style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
             />
+            <button
+              type="button"
+              onClick={handleOpenCatalogScanner}
+              aria-label="Ler código de barras com a câmera"
+              title="Ler código de barras com a câmera"
+              style={{
+                position: 'absolute',
+                right: '5px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                width: '32px',
+                height: '32px',
+                borderRadius: '9999px',
+                border: 'none',
+                background: 'var(--bg-surface-hover)',
+                color: 'var(--text-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <Camera size={15} />
+            </button>
           </div>
 
           <div style={{ position: 'relative', width: isMobile ? '100%' : 'auto', maxWidth: isMobile ? '100%' : '220px', flexShrink: 0 }}>
@@ -1773,6 +1852,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Câmera Rápida de Consulta no Catálogo */}
+      <CameraBarcodeScannerModal
+        isOpen={isScanCameraOpen}
+        onClose={() => setIsScanCameraOpen(false)}
+        onDetected={handleCatalogBarcodeDetected}
+        mode="lookup"
+        subtitle="Buscar Produto pela Câmera"
+        feedback={scanCameraFeedback}
+      />
     </div>
   );
 };
