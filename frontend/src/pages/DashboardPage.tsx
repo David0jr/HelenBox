@@ -73,9 +73,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     return currentWarehouse.name.split('(')[0].replace(/\s*-\s*/g, ' · ').trim();
   }, [currentWarehouse.name]);
 
-  // Aggregates
-  const totalSkus = useMemo(() => products.reduce((acc, p) => acc + p.variants.length, 0), [products]);
-  const masterBoxesCount = 219;
+  // Aggregates (100% consistent with ProductsPage)
+  const totalProducts = products.length;
+  const totalVariants = useMemo(() => products.reduce((acc, p) => acc + p.variants.length, 0), [products]);
+  const totalBoxesCount = useMemo(
+    () => products.reduce((acc, p) => acc + p.variants.reduce((vAcc, v) => vAcc + (v.boxes_count || 0), 0), 0),
+    [products]
+  );
   const fefoAlertCount = 2;
   const pendingOrders = useMemo(
     () => orders.filter((o) => o.status === 'PENDING' || o.status === 'PICKING'),
@@ -133,16 +137,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const kpis = [
     {
-      label: isMobile ? 'Produtos' : 'Produtos',
-      value: totalSkus.toLocaleString('pt-BR'),
-      sub: 'SKUs ativos',
+      label: 'Produtos',
+      value: totalProducts.toLocaleString('pt-BR'),
+      sub: `${totalVariants.toLocaleString('pt-BR')} variações`,
       icon: Package,
       onClick: () => onNavigate('products'),
     },
     {
-      label: isMobile ? 'Caixas' : 'Caixas Master',
-      value: masterBoxesCount.toLocaleString('pt-BR'),
-      sub: 'em estoque',
+      label: isMobile ? 'Caixas' : 'Caixas em Estoque',
+      value: totalBoxesCount.toLocaleString('pt-BR'),
+      sub: 'caixas fechadas',
       icon: Boxes,
       onClick: () => onNavigate('warehouse'),
     },
