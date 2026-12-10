@@ -108,8 +108,10 @@ export interface ProductVariant {
   hex_color?: string; // e.g. "#C49A6C" (Amostra visual da cor)
   color_name?: string; // e.g. "Rosa-pink, grão 80#"
   volume: string; // "30ml", "150ml", "50 un/cx", etc.
-  factory_barcode?: string; // EAN original da unidade/frasco (pode ser compartilhado entre cores)
-  box_barcode?: string; // EAN original da caixinha/dúzia fechada (multiplica por units_per_box)
+  factory_barcode?: string; // EAN principal da unidade/frasco (pode ser compartilhado entre produtos/cores)
+  extra_unit_barcodes?: string[]; // EANs alternativos de unidade (mesmo SKU com lotes/barras diferentes)
+  box_barcode?: string; // EAN principal da caixinha/dúzia fechada (multiplica por units_per_box)
+  extra_box_barcodes?: string[]; // EANs alternativos de caixinha (mesmo SKU com lotes/barras diferentes)
   packaging_info?: string; // e.g. "12 caixinhas por saco grande · 100 dúzias por caixa"
   unit_label?: string; // "Peça", "Dúzia", "Pacote"
   qty_original?: number; // Quantidade na unidade original (ex: 200 Dúzias)

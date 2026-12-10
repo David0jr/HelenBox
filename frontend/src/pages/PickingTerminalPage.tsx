@@ -29,6 +29,8 @@ import {
 } from '../shared/ui/SharedBarcodeResolverModal';
 import {
   findAllCatalogMatchesByBarcode,
+  getVariantBoxBarcodes,
+  getVariantUnitBarcodes,
   type ProductBarcodeMatch,
 } from '../shared/lib/barcodeLookup';
 import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
@@ -556,12 +558,12 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       );
       if (prod) {
         const variant = prod.variants?.find((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku);
-        if (variant?.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode) {
+        if (getVariantUnitBarcodes(variant).some((c) => c.toLowerCase() === lowerCode)) {
           resolvedMultiplier = 1;
           return true;
         }
-        if (variant?.box_barcode && variant.box_barcode.toLowerCase() === lowerCode) {
-          resolvedMultiplier = Math.max(2, variant.units_per_box || 12);
+        if (getVariantBoxBarcodes(variant).some((c) => c.toLowerCase() === lowerCode)) {
+          resolvedMultiplier = Math.max(2, variant?.units_per_box || 12);
           return true;
         }
         const matchedUom = variant?.uoms?.find((u) => u.barcode.toLowerCase() === lowerCode);
@@ -585,14 +587,14 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
       for (const p of appContext.products) {
         for (const v of p.variants || []) {
-          if (v.factory_barcode && v.factory_barcode.toLowerCase() === lowerCode) {
+          if (getVariantUnitBarcodes(v).some((c) => c.toLowerCase() === lowerCode)) {
             foundProduct = p;
             foundVariant = v;
             detectedUnitKind = 'UNIT';
             detectedMultiplier = 1;
             break;
           }
-          if (v.box_barcode && v.box_barcode.toLowerCase() === lowerCode) {
+          if (getVariantBoxBarcodes(v).some((c) => c.toLowerCase() === lowerCode)) {
             foundProduct = p;
             foundVariant = v;
             detectedUnitKind = 'BOX';

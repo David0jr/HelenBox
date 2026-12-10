@@ -714,15 +714,34 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const shouldUpdate = applyAll || !options?.variantId || v.id === options.variantId;
       if (!shouldUpdate) return v;
       if (isBox) {
+        const existingPrimary = v.box_barcode?.trim();
+        const existingExtras = (v.extra_box_barcodes || []).filter(Boolean);
+        if (!existingPrimary || existingPrimary.toLowerCase() === cleanBarcode.toLowerCase()) {
+          return {
+            ...v,
+            box_barcode: cleanBarcode,
+            units_per_box: boxQty,
+          };
+        }
+        const alreadyInExtras = existingExtras.some((c) => c.toLowerCase() === cleanBarcode.toLowerCase());
         return {
           ...v,
-          box_barcode: cleanBarcode,
-          units_per_box: boxQty,
+          extra_box_barcodes: alreadyInExtras ? existingExtras : [...existingExtras, cleanBarcode],
+          units_per_box: v.units_per_box || boxQty,
         };
       }
+      const existingPrimary = v.factory_barcode?.trim();
+      const existingExtras = (v.extra_unit_barcodes || []).filter(Boolean);
+      if (!existingPrimary || existingPrimary.toLowerCase() === cleanBarcode.toLowerCase()) {
+        return {
+          ...v,
+          factory_barcode: cleanBarcode,
+        };
+      }
+      const alreadyInExtras = existingExtras.some((c) => c.toLowerCase() === cleanBarcode.toLowerCase());
       return {
         ...v,
-        factory_barcode: cleanBarcode,
+        extra_unit_barcodes: alreadyInExtras ? existingExtras : [...existingExtras, cleanBarcode],
       };
     });
 

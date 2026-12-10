@@ -26,6 +26,8 @@ import { SharedBarcodeResolverModal } from '../shared/ui/SharedBarcodeResolverMo
 import { PaginationBar } from '../shared/ui/PaginationBar';
 import {
   findAllCatalogMatchesByBarcode,
+  getVariantBoxBarcodes,
+  getVariantUnitBarcodes,
   type ProductBarcodeMatch,
 } from '../shared/lib/barcodeLookup';
 import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
@@ -233,8 +235,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       category: prod.category,
       variant_id: v?.id || '',
       variant_sku: v?.variant_sku || prod.supplier_code,
-      factory_barcode: v?.factory_barcode || '',
-      box_barcode: v?.box_barcode || '',
+      factory_barcode: getVariantUnitBarcodes(v).join(', '),
+      box_barcode: getVariantBoxBarcodes(v).join(', '),
       apply_barcode_to_all: prod.variants.length > 1,
       aroma_flavor: v?.aroma_flavor || '',
       stock_units: String(v?.stock_units ?? prod.total_stock_units ?? 0),
@@ -258,15 +260,39 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     const updatedBoxes = Math.max(0, parseInt(editingProductForm.boxes_count, 10) || 0);
     const updatedUnitsPerBox = parseInt(editingProductForm.units_per_box, 10);
 
-    const cleanFactoryBarcode = editingProductForm.factory_barcode.trim() || undefined;
-    const cleanBoxBarcode = editingProductForm.box_barcode.trim() || undefined;
+    const parseBarcodeList = (raw: string): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      raw
+        .split(/[,;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((code) => {
+          const key = code.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(code);
+          }
+        });
+      return out;
+    };
+
+    const unitBarcodes = parseBarcodeList(editingProductForm.factory_barcode);
+    const boxBarcodes = parseBarcodeList(editingProductForm.box_barcode);
+    const cleanFactoryBarcode = unitBarcodes[0] || undefined;
+    const extraUnitBarcodes = unitBarcodes.length > 1 ? unitBarcodes.slice(1) : undefined;
+    const cleanBoxBarcode = boxBarcodes[0] || undefined;
+    const extraBoxBarcodes = boxBarcodes.length > 1 ? boxBarcodes.slice(1) : undefined;
+
     const updatedVariants = product.variants.map((v) => {
       if (v.id !== editingProductForm.variant_id) {
         if (editingProductForm.apply_barcode_to_all) {
           return {
             ...v,
             factory_barcode: cleanFactoryBarcode ?? v.factory_barcode,
+            extra_unit_barcodes: extraUnitBarcodes ?? v.extra_unit_barcodes,
             box_barcode: cleanBoxBarcode ?? v.box_barcode,
+            extra_box_barcodes: extraBoxBarcodes ?? v.extra_box_barcodes,
           };
         }
         return v;
@@ -275,7 +301,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         ...v,
         variant_sku: editingProductForm.variant_sku.trim() || v.variant_sku,
         factory_barcode: cleanFactoryBarcode,
+        extra_unit_barcodes: extraUnitBarcodes,
         box_barcode: cleanBoxBarcode,
+        extra_box_barcodes: extraBoxBarcodes,
         aroma_flavor: editingProductForm.aroma_flavor.trim() || undefined,
         stock_units: updatedStock,
         boxes_count: updatedBoxes,
@@ -381,8 +409,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           prod.name_pt.toLowerCase().includes(q) ||
           prod.sku_helenbox.toLowerCase().includes(q) ||
           (prod.supplier_code && prod.supplier_code.toLowerCase().includes(q)) ||
-          (v.factory_barcode && v.factory_barcode.toLowerCase().includes(q)) ||
-          (v.box_barcode && v.box_barcode.toLowerCase().includes(q)) ||
+          getVariantUnitBarcodes(v).some((c) => c.toLowerCase().includes(q)) ||
+          getVariantBoxBarcodes(v).some((c) => c.toLowerCase().includes(q)) ||
           (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(q)) ||
           (v.color_tone && v.color_tone.toLowerCase().includes(q)) ||
           (v.box_numbers && v.box_numbers.toLowerCase().includes(q)) ||
@@ -2258,11 +2286,21 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         onDetected={(code) => {
           audioFeedback.playScanSuccess();
           const clean = code.trim();
+          const appendUnique = (current: string, nextCode: string) => {
+            const parts = current
+              .split(/[,;\n]+/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (!parts.some((p) => p.toLowerCase() === nextCode.toLowerCase())) {
+              parts.push(nextCode);
+            }
+            return parts.join(', ');
+          };
           setEditingProductForm((prev) => {
             if (!prev) return prev;
             return editBarcodeCameraTarget === 'BOX'
-              ? { ...prev, box_barcode: clean }
-              : { ...prev, factory_barcode: clean };
+              ? { ...prev, box_barcode: appendUnique(prev.box_barcode, clean) }
+              : { ...prev, factory_barcode: appendUnique(prev.factory_barcode, clean) };
           });
           setEditBarcodeCameraTarget(null);
         }}

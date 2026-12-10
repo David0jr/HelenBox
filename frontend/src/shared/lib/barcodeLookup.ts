@@ -15,6 +15,34 @@ export interface ProductBarcodeMatch {
   ocrTokens: string[];
 }
 
+export function getVariantUnitBarcodes(v?: ProductVariant | null): string[] {
+  if (!v) return [];
+  const list: string[] = [];
+  const push = (code?: string) => {
+    const clean = code?.trim();
+    if (clean && !list.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      list.push(clean);
+    }
+  };
+  push(v.factory_barcode);
+  (v.extra_unit_barcodes || []).forEach(push);
+  return list;
+}
+
+export function getVariantBoxBarcodes(v?: ProductVariant | null): string[] {
+  if (!v) return [];
+  const list: string[] = [];
+  const push = (code?: string) => {
+    const clean = code?.trim();
+    if (clean && !list.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      list.push(clean);
+    }
+  };
+  push(v.box_barcode);
+  (v.extra_box_barcodes || []).forEach(push);
+  return list;
+}
+
 /**
  * Extracts all recognizable alphanumeric product codes (e.g. CGJ-3644, CGJ-4002PK, HTJM-1002, RZJY-17)
  * from product SKU, supplier_code, and product name so OCR can match any printed alias.
@@ -65,8 +93,8 @@ export function findAllCatalogMatchesByBarcode(
     for (const v of prod.variants || []) {
       const exactSku = v.variant_sku.toLowerCase() === lower;
       const matchedUom = v.uoms?.find((u) => u.barcode.toLowerCase() === lower);
-      const matchesUnitEan = Boolean(v.factory_barcode && v.factory_barcode.toLowerCase() === lower);
-      const matchesBoxEan = Boolean(v.box_barcode && v.box_barcode.toLowerCase() === lower);
+      const matchesUnitEan = getVariantUnitBarcodes(v).some((c) => c.toLowerCase() === lower);
+      const matchesBoxEan = getVariantBoxBarcodes(v).some((c) => c.toLowerCase() === lower);
 
       if (exactSku || matchedUom || matchesUnitEan || matchesBoxEan || productCodeMatches) {
         matchedVariants.push(v);

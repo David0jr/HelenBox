@@ -5,6 +5,7 @@ import type { Product, ProductVariant, ProductUom } from '../types';
 import { ProductThumb } from './ProductThumb';
 import { HashtagSwatch } from './HashtagSwatch';
 import { BackButton } from './BackButton';
+import { getVariantBoxBarcodes, getVariantUnitBarcodes } from '../lib/barcodeLookup';
 import { useViewport } from '../hooks/useViewport';
 
 export interface ProductDetailModalProps {
@@ -63,6 +64,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const isVarOut = varStock === 0;
   const varImage = v.image_url || prod.image_url;
   const unitSuffix = v.unit_label === 'Pacote' ? 'pct' : v.unit_label === 'Dúzia' ? 'dz' : 'pç';
+  const allUnitBarcodes = getVariantUnitBarcodes(v);
+  const allBoxBarcodes = getVariantBoxBarcodes(v);
 
   const modalBody = (
     <>
@@ -421,7 +424,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   letterSpacing: '0.4px',
                 }}
               >
-                {(v.factory_barcode || v.box_barcode) && !v.box_numbers ? 'Códigos de Barras' : 'Nº das Caixas'}
+                {(allUnitBarcodes.length > 0 || allBoxBarcodes.length > 0) && !v.box_numbers ? 'Códigos de Barras' : 'Nº das Caixas'}
               </div>
               <div
                 style={{
@@ -435,7 +438,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   lineHeight: 1.35,
                 }}
               >
-                {(v.factory_barcode || v.box_barcode) && !v.box_numbers ? (
+                {(allUnitBarcodes.length > 0 || allBoxBarcodes.length > 0) && !v.box_numbers ? (
                   <Barcode size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
                 ) : (
                   <Boxes size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -443,21 +446,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <span style={{ wordBreak: 'break-word' }}>
                   {v.box_numbers
                     ? `Cx #${v.box_numbers}`
-                    : v.factory_barcode
-                    ? `Un: ${v.factory_barcode}`
-                    : v.box_barcode
-                    ? `Cx: ${v.box_barcode}`
+                    : allUnitBarcodes.length > 0
+                    ? `Un: ${allUnitBarcodes.join(', ')}`
+                    : allBoxBarcodes.length > 0
+                    ? `Cx: ${allBoxBarcodes.join(', ')}`
                     : 'Não informado'}
                 </span>
               </div>
-              {v.box_numbers && v.factory_barcode && (
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-                  Un: {v.factory_barcode}
+              {v.box_numbers && allUnitBarcodes.length > 0 && (
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', wordBreak: 'break-word' }}>
+                  Un: {allUnitBarcodes.join(', ')}
                 </div>
               )}
-              {v.box_barcode && (v.factory_barcode || v.box_numbers) && (
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Cx ({v.units_per_box || 12} un): {v.box_barcode}
+              {allBoxBarcodes.length > 0 && (allUnitBarcodes.length > 0 || v.box_numbers) && (
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', wordBreak: 'break-word' }}>
+                  Cx ({v.units_per_box || 12} un): {allBoxBarcodes.join(', ')}
                 </div>
               )}
               {v.container_date && (
