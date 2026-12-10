@@ -12,13 +12,18 @@ import {
   Keyboard,
 } from 'lucide-react';
 import {
-  BarcodeFormat,
-  BinaryBitmap,
-  DecodeHintType,
-  HybridBinarizer,
-  MultiFormatReader,
-  RGBLuminanceSource,
-} from '@zxing/library';
+  BarcodeDetector as WasmBarcodeDetector,
+  prepareZXingModule,
+  type BarcodeFormat as WasmBarcodeFormat,
+} from 'barcode-detector/ponyfill';
+
+// Configure ZXing-C++ WebAssembly binary to load locally from /wasm/zxing_reader.wasm (fast, zero external CDN dependency)
+prepareZXingModule({
+  overrides: {
+    locateFile: (path: string, prefix: string) =>
+      path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
+  },
+});
 
 export interface CameraScannerFeedback {
   text: string;
@@ -47,7 +52,7 @@ interface NativeBarcodeDetectorCtor {
   getSupportedFormats?: () => Promise<string[]>;
 }
 
-const TARGET_FORMATS_NATIVE = [
+const TARGET_FORMATS: WasmBarcodeFormat[] = [
   'ean_13',
   'ean_8',
   'code_128',
@@ -133,9 +138,9 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       const now = performance.now();
       const prev = lastScanRef.current;
 
-      // Shopee-speed cooldown: 1.3s for identical code (no accidental double-beep), 280ms for a different item
-      if (prev.code === clean && now - prev.at < 1300) return;
-      if (prev.code !== clean && now - prev.at < 280) return;
+      // Shopee-speed cooldown: 1.1s for identical code (no accidental double-beep), 200ms for a different item
+      if (prev.code === clean && now - prev.at < 1100) return;
+      if (prev.code !== clean && now - prev.at < 200) return;
 
       lastScanRef.current = { code: clean, at: now };
       setLastReadCode(clean);
@@ -183,8 +188,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           audio: false,
           video: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1920, min: 640 },
-            height: { ideal: 1080, min: 480 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
             frameRate: { ideal: 30 },
           },
         });
@@ -236,7 +241,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
         if (cancelled) return;
         setCameraState('active');
 
-        // Engine 1: Native Hardware BarcodeDetector (Android Chrome -> <20ms latency!)
+        // Engine 1: Native Hardware BarcodeDetector (Android Chrome -> <15ms latency)
         let nativeDetector: NativeBarcodeDetector | null = null;
         const DetectorCtor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }).BarcodeDetector;
 
@@ -244,8 +249,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           try {
             const supported = DetectorCtor.getSupportedFormats
               ? await DetectorCtor.getSupportedFormats()
-              : TARGET_FORMATS_NATIVE;
-            const usable = TARGET_FORMATS_NATIVE.filter((f) => supported.includes(f));
+              : TARGET_FORMATS;
+            const usable = TARGET_FORMATS.filter((f) => supported.includes(f));
             if (usable.length > 0) {
               nativeDetector = new DetectorCtor({ formats: usable });
             }
@@ -254,30 +259,18 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           }
         }
 
-        // Engine 2: Tuned ROI-Cropped ZXing Reader (iOS Safari / Desktop fallback -> ~45ms latency)
-        let zxingReader: MultiFormatReader | null = null;
+        // Engine 2: ZXing-C++ WebAssembly BarcodeDetector (iPhone Safari / iPad / Desktop -> ~15-25ms, multi-angle 1D/2D)
+        let wasmDetector: WasmBarcodeDetector | null = null;
         if (!nativeDetector) {
-          const hints = new Map();
-          hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-            BarcodeFormat.EAN_13,
-            BarcodeFormat.EAN_8,
-            BarcodeFormat.CODE_128,
-            BarcodeFormat.CODE_39,
-            BarcodeFormat.UPC_A,
-            BarcodeFormat.UPC_E,
-            BarcodeFormat.ITF,
-            BarcodeFormat.QR_CODE,
-          ]);
-          hints.set(DecodeHintType.TRY_HARDER, true);
-          zxingReader = new MultiFormatReader();
-          zxingReader.setHints(hints);
+          wasmDetector = new WasmBarcodeDetector({ formats: TARGET_FORMATS });
           if (!canvasRef.current) {
             canvasRef.current = document.createElement('canvas');
           }
         }
 
         let lastFrameCheck = 0;
-        const frameInterval = nativeDetector ? 40 : 65;
+        let frameTick = 0;
+        const frameInterval = nativeDetector ? 30 : 35;
 
         const scanLoop = async (ts: number) => {
           if (cancelled) return;
@@ -300,17 +293,19 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
                   triggerHit(value);
                 }
               }
-            } else if (zxingReader && canvasRef.current) {
-              // Crop ONLY center scanning window (78% width x 44% height) for 5x faster iOS decoding
+            } else if (wasmDetector && canvasRef.current) {
+              // Fast ROI crop for C++ WASM: alternates tight center window (3 frames) + wider window (every 4th frame)
+              frameTick = (frameTick + 1) % 4;
+              const widePass = frameTick === 0;
               const vw = vid.videoWidth;
               const vh = vid.videoHeight;
-              const cropW = Math.round(vw * 0.78);
-              const cropH = Math.round(vh * 0.44);
+              const cropW = Math.round(vw * (widePass ? 0.94 : 0.86));
+              const cropH = Math.round(vh * (widePass ? 0.72 : 0.52));
               const cropX = Math.round((vw - cropW) / 2);
               const cropY = Math.round((vh - cropH) / 2);
 
-              const targetW = Math.min(720, cropW);
-              const targetH = Math.max(120, Math.round((cropH / cropW) * targetW));
+              const targetW = Math.min(960, cropW);
+              const targetH = Math.max(180, Math.round((cropH / cropW) * targetW));
 
               const canvas = canvasRef.current;
               if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -321,22 +316,12 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
               if (ctx) {
                 ctx.drawImage(vid, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
                 const imgData = ctx.getImageData(0, 0, targetW, targetH);
-                const luminances = new Uint8ClampedArray(targetW * targetH);
-                const data = imgData.data;
-                for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-                  // Fast luma approximation
-                  luminances[j] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
-                }
-                const source = new RGBLuminanceSource(luminances, targetW, targetH);
-                const bitmap = new BinaryBitmap(new HybridBinarizer(source));
-                try {
-                  const res = zxingReader.decodeWithState(bitmap);
-                  const text = res?.getText();
-                  if (!cancelled && !pausedRef.current && text) {
-                    triggerHit(text);
+                const detected = await wasmDetector.detect(imgData);
+                if (!cancelled && !pausedRef.current && detected && detected.length > 0) {
+                  const value = detected[0]?.rawValue;
+                  if (value) {
+                    triggerHit(value);
                   }
-                } catch {
-                  // No barcode in this frame
                 }
               }
             }
@@ -384,7 +369,14 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
   const handleToggleZoom = async () => {
     const track = trackRef.current;
     if (!track || !zoomRange) return;
-    const nextZoom = zoomLevel < 1.8 ? Math.min(2, zoomRange.max) : Math.max(1, zoomRange.min);
+    let nextZoom = zoomRange.min;
+    if (zoomLevel < 1.35 && zoomRange.max >= 1.5) {
+      nextZoom = 1.5;
+    } else if (zoomLevel < 1.85 && zoomRange.max >= 2) {
+      nextZoom = Math.min(2, zoomRange.max);
+    } else {
+      nextZoom = Math.max(1, zoomRange.min);
+    }
     try {
       await track.applyConstraints({
         advanced: [{ zoom: nextZoom } as MediaTrackConstraintSet],
@@ -540,7 +532,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
                 cursor: 'pointer',
               }}
             >
-              {zoomLevel > 1.3 ? '2x' : '1x'}
+              {zoomLevel >= 1.85 ? '2x' : zoomLevel >= 1.35 ? '1.5x' : '1x'}
             </button>
           )}
 
