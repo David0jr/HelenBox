@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Lock,
   Bell,
@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   User as UserIcon,
+  Camera,
 } from 'lucide-react';
 import type { User } from '../shared/types';
 import { useAuth } from '../features/auth';
@@ -88,6 +89,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   // Status feedback
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   // Salvar tudo em uma ação unificada
   const handleSaveAll = (e: React.FormEvent) => {
@@ -141,17 +143,78 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setErrorMessage('');
   };
 
-  // Alterar foto
+  // Alterar foto acessando a galeria ou câmera do dispositivo
   const handleChangePhoto = () => {
-    const newUrl = prompt('Insira a URL da imagem ou logo (JPG/PNG):', profile.avatarUrl);
-    if (newUrl !== null) {
-      setProfile((prev) => ({ ...prev, avatarUrl: newUrl.trim() }));
+    photoInputRef.current?.click();
+  };
+
+  // Processa e otimiza imagem selecionada da galeria/câmera (crop quadrado 256x256 leve para localStorage)
+  const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setErrorMessage('');
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('Por favor, selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
+      e.target.value = '';
+      return;
     }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const targetSize = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = targetSize;
+          canvas.height = targetSize;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          // Center square crop so portrait/landscape camera photos fit cleanly in circular avatar
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+          const nextProfile = { ...profile, avatarUrl: compressedDataUrl };
+          setProfile(nextProfile);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
+          } catch {
+            // ignore quota warning
+          }
+          onUpdateUser({ avatar_url: compressedDataUrl });
+          setSaveSuccess(true);
+          setTimeout(() => setSaveSuccess(false), 2500);
+        } catch {
+          setErrorMessage('Não foi possível processar a imagem selecionada.');
+        }
+      };
+      img.onerror = () => {
+        setErrorMessage('Não foi possível ler a imagem selecionada.');
+      };
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Excluir foto
   const handleDeletePhoto = () => {
-    setProfile((prev) => ({ ...prev, avatarUrl: '' }));
+    const nextProfile = { ...profile, avatarUrl: '' };
+    setProfile(nextProfile);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
+    } catch {
+      // ignore
+    }
+    onUpdateUser({ avatar_url: '' });
   };
 
   // Renderizador do Avatar ACTOS fiel ao padrão do sistema
@@ -323,21 +386,64 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           >
             {/* Bloco: Foto e Informações de Identificação */}
             <div>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoFileChange}
+                style={{ display: 'none' }}
+              />
               <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
-                {renderAvatar(64, 15)}
+                <button
+                  type="button"
+                  onClick={handleChangePhoto}
+                  aria-label="Selecionar foto da galeria ou câmera"
+                  style={{
+                    position: 'relative',
+                    padding: 0,
+                    border: 'none',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    borderRadius: '50%',
+                    flexShrink: 0,
+                  }}
+                >
+                  {renderAvatar(64, 15)}
+                  <span
+                    style={{
+                      position: 'absolute',
+                      right: '-2px',
+                      bottom: '-2px',
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '50%',
+                      backgroundColor: 'var(--helen-black)',
+                      color: '#FFFFFF',
+                      border: '2px solid var(--bg-card)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Camera size={12} />
+                  </span>
+                </button>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       onClick={handleChangePhoto}
                       style={{
-                        padding: '6px 14px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '8px 14px',
                         borderRadius: 'var(--radius-pill)',
                         backgroundColor: 'var(--bg-surface-hover)',
                         color: 'var(--text-primary)',
                         border: '1px solid var(--border-light)',
-                        fontSize: '12px',
+                        fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
                         transition: 'all var(--transition-fast)',
@@ -349,19 +455,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         e.currentTarget.style.backgroundColor = 'var(--bg-surface-hover)';
                       }}
                     >
-                      Alterar Foto
+                      <Camera size={13} />
+                      <span>Alterar Foto</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleDeletePhoto}
                       style={{
-                        padding: '6px 14px',
+                        padding: '8px 14px',
                         borderRadius: 'var(--radius-pill)',
                         backgroundColor: 'var(--color-danger-bg)',
                         color: 'var(--color-danger)',
                         border: '1px solid var(--color-danger-border)',
-                        fontSize: '12px',
+                        fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
                         transition: 'all var(--transition-fast)',
@@ -371,7 +478,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </button>
                   </div>
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    JPG ou PNG, máx. 2MB
+                    Escolha da galeria ou tire uma foto
                   </span>
                 </div>
               </div>

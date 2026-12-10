@@ -85,7 +85,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     active: true,
   };
 
-  // Carregar dados de perfil corporativo caso salvos
+  // Carregar dados de perfil corporativo caso salvos (re-sincroniza quando o usuário altera foto/nome)
   const corporateProfile = useMemo(() => {
     try {
       const saved = localStorage.getItem('helenbox_corporate_settings');
@@ -94,10 +94,13 @@ export const Topbar: React.FC<TopbarProps> = ({
       // fallback
     }
     return null;
-  }, []);
+  }, [currentUser.avatar_url, currentUser.name]);
 
   const displayName = corporateProfile?.responsibleName || currentUser.name;
-  const avatarUrl = corporateProfile?.avatarUrl || currentUser.avatar_url;
+  const avatarUrl =
+    corporateProfile && typeof corporateProfile.avatarUrl === 'string'
+      ? corporateProfile.avatarUrl
+      : currentUser.avatar_url;
 
   const handleGoToSettings = () => {
     if (onNavigateToSettings) {

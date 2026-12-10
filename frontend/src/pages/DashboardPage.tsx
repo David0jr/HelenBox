@@ -137,17 +137,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             flexDirection: isMobile ? 'column' : 'row',
             alignItems: isMobile ? 'stretch' : 'center',
             justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: isMobile ? '14px' : '24px',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
+            gap: isMobile ? '16px' : '24px',
           }}
         >
           <div
             style={{
               display: isMobile ? 'grid' : 'flex',
-              gridTemplateColumns: isMobile ? '1fr 1fr' : undefined,
+              gridTemplateColumns: isMobile ? 'minmax(0, 1fr) minmax(0, 1fr)' : undefined,
               alignItems: 'center',
               gap: isMobile ? '12px' : '32px',
-              flexWrap: 'wrap',
+              flexWrap: isMobile ? undefined : 'wrap',
+              width: isMobile ? '100%' : 'auto',
             }}
           >
             {/* Metric 1: Estoque Consolidado */}

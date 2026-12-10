@@ -27,12 +27,15 @@ export const MobileMenuPage: React.FC = () => {
       // fallback
     }
     return null;
-  }, []);
+  }, [user?.avatar_url, user?.name]);
 
   const rawName = corporateProfile?.responsibleName || user?.name || 'Operador HelenBox';
   const cleanName = rawName.replace(/\s*\(.*?\)\s*/g, '').trim();
   const displayEmail = corporateProfile?.email || user?.email || 'operacao@helencolor.com.br';
-  const avatarUrl = corporateProfile?.avatarUrl || user?.avatar_url;
+  const avatarUrl =
+    corporateProfile && typeof corporateProfile.avatarUrl === 'string'
+      ? corporateProfile.avatarUrl
+      : user?.avatar_url;
   const initials = cleanName
     .split(' ')
     .filter(Boolean)
