@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Lock,
-  User as UserIcon,
   ShieldAlert,
   RotateCcw,
   MapPin,
@@ -17,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { Order, OrderDivergence, OrderItem, Product, ProductVariant } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
-import { UomBadge, StatusPill } from '../shared/ui/Badge';
+import { UomBadge } from '../shared/ui/Badge';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
@@ -965,200 +964,102 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     );
   }
 
+  const progressPercent = Math.min(100, Math.round((totalScannedUnits / totalOrderedUnits) * 100));
+  const cleanOperatorName = currentOrder?.assigned_to_name
+    ? currentOrder.assigned_to_name.replace(/\s*\(.*?\)\s*/g, '').trim()
+    : null;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Top Header Card: Professional Executive Bar */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '16px' }}>
+      {/* Top Order Bar (Limpa, sem badges redundantes) */}
       <div
         className="card"
         style={{
-          padding: isMobile ? '14px' : '16px 22px',
+          padding: isMobile ? '16px' : '18px 22px',
           display: 'flex',
-          flexWrap: 'wrap',
+          flexDirection: isMobile ? 'column' : 'row',
           alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: isMobile ? '12px' : '16px',
+          gap: isMobile ? '12px' : '20px',
+          borderRadius: isMobile ? '14px' : '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: isMobile ? '1 1 100%' : 'initial' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, flex: 1 }}>
           {!isMobile && <BackButton onClick={onGoBack || (() => navigate('/pedidos'))} />}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-            {/* Top Row: Channel Badge, Order Number, Status Pill, Divergence Badge */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <h1
+                style={{
+                  fontSize: isMobile ? '17px' : '18px',
+                  fontWeight: 700,
+                  color: 'var(--text-primary)',
+                  letterSpacing: '-0.02em',
+                  margin: 0,
+                }}
+              >
+                {currentOrder?.order_number || 'Sem Pedido'}
+              </h1>
+
               <span
                 style={{
-                  fontSize: '11px',
+                  fontSize: '10.5px',
                   fontWeight: 600,
-                  letterSpacing: '0.4px',
+                  letterSpacing: '0.04em',
                   textTransform: 'uppercase',
-                  padding: '3px 9px',
+                  padding: '2px 8px',
                   borderRadius: '6px',
                   background: 'var(--bg-surface-hover)',
                   border: '1px solid var(--border-light)',
-                  color: 'var(--text-primary)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 {currentOrder?.channel === 'SHOPEE' ? 'Shopee' : currentOrder?.channel === 'KYTE' ? 'Kyte' : currentOrder?.channel || 'Pedido'}
               </span>
-
-              <h1
-                style={{
-                  fontSize: '18px',
-                  fontWeight: 800,
-                  fontFamily: 'var(--font-mono)',
-                  color: 'var(--text-primary)',
-                  letterSpacing: '0.3px',
-                  margin: 0,
-                }}
-              >
-                {currentOrder?.order_number || 'Sem Pedido Selecionado'}
-              </h1>
-
-              {currentOrder?.status === 'PICKING' ? (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    padding: '3px 10px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: 'rgba(239, 68, 68, 0.08)',
-                    color: 'var(--helen-red)',
-                    border: '1px solid rgba(239, 68, 68, 0.25)',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: 'var(--helen-red)',
-                    }}
-                  />
-                  Em Separação
-                </span>
-              ) : currentOrder?.status === 'CHECKED' ? (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    padding: '3px 10px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: 'rgba(16, 185, 129, 0.1)',
-                    color: '#047857',
-                    border: '1px solid rgba(16, 185, 129, 0.25)',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: '#10B981',
-                    }}
-                  />
-                  100% Conferido
-                </span>
-              ) : (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    padding: '3px 10px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: 'var(--bg-surface)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid var(--border-light)',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: '#9CA3AF',
-                    }}
-                  />
-                  Pendente na Esteira
-                </span>
-              )}
 
               {currentOrder?.has_divergence && (
                 <span
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '5px',
+                    gap: '4px',
                     fontSize: '11px',
                     fontWeight: 600,
-                    background: 'var(--bg-surface)',
+                    background: 'var(--bg-surface-hover)',
                     border: '1px solid var(--border-light)',
                     color: 'var(--text-secondary)',
-                    padding: '3px 9px',
-                    borderRadius: 'var(--radius-pill)',
+                    padding: '2px 8px',
+                    borderRadius: '6px',
                   }}
                 >
-                  <ShieldAlert size={12} color="var(--text-muted)" />
-                  {currentOrder.divergences?.length || 1} Divergência(s)
+                  <ShieldAlert size={11} color="var(--text-muted)" />
+                  {currentOrder.divergences?.length || 1} divergência(s)
                 </span>
               )}
             </div>
 
-            {/* Bottom Row: Customer, Operator, and Time Information */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '6px',
                 fontSize: '12.5px',
                 color: 'var(--text-muted)',
                 flexWrap: 'wrap',
               }}
             >
-              <span>
-                Cliente:{' '}
-                <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                  {currentOrder?.customer_name || '—'}
-                </strong>
-              </span>
-
-              <span style={{ color: 'var(--border-light)' }}>•</span>
-
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                Operador:{' '}
-                {currentOrder?.assigned_to_name ? (
-                  <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                    {currentOrder.assigned_to_name}
-                  </strong>
-                ) : (
-                  <span
-                    style={{
-                      color: '#D97706',
-                      fontWeight: 600,
-                      background: '#FEF3C7',
-                      padding: '1px 8px',
-                      borderRadius: 'var(--radius-pill)',
-                      fontSize: '11px',
-                    }}
-                  >
-                    Aguardando operador na esteira
-                  </span>
-                )}
-              </span>
-
+              <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                {currentOrder?.customer_name || '—'}
+              </strong>
+              {cleanOperatorName && (
+                <>
+                  <span>•</span>
+                  <span>{cleanOperatorName}</span>
+                </>
+              )}
               {currentOrder?.created_at && (
                 <>
-                  <span style={{ color: 'var(--border-light)' }}>•</span>
+                  <span>•</span>
                   <span>{currentOrder.created_at}</span>
                 </>
               )}
@@ -1166,48 +1067,45 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </div>
         </div>
 
-        {/* Right Side: Professional Progress Metric Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', width: isMobile ? '100%' : 'auto' }}>
+        {/* Progresso único e limpo */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            minWidth: isMobile ? '100%' : '180px',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Conferência
+            </span>
+            <span style={{ fontSize: '13.5px', fontWeight: 700, color: allItemsChecked ? 'var(--color-success)' : 'var(--text-primary)' }}>
+              {totalScannedUnits} / {totalOrderedUnits}
+              <span style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-muted)', marginLeft: '4px' }}>
+                ({progressPercent}%)
+              </span>
+            </span>
+          </div>
           <div
             style={{
-              display: 'flex',
-              flexDirection: isMobile ? 'row' : 'column',
-              alignItems: isMobile ? 'center' : 'flex-end',
-              justifyContent: isMobile ? 'space-between' : 'flex-start',
-              width: isMobile ? '100%' : 'auto',
-              gap: '4px',
-              padding: isMobile ? '8px 12px' : '6px 14px',
-              borderRadius: '10px',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-light)',
+              width: '100%',
+              height: '6px',
+              borderRadius: '9999px',
+              background: 'var(--border-light)',
+              overflow: 'hidden',
             }}
           >
             <div
               style={{
-                fontSize: '10.5px',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px',
-                color: 'var(--text-muted)',
+                width: `${progressPercent}%`,
+                height: '100%',
+                borderRadius: '9999px',
+                background: allItemsChecked ? '#10B981' : 'var(--helen-black)',
+                transition: 'width 0.25s ease',
               }}
-            >
-              Progresso da Separação
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px' }}>
-              <span
-                style={{
-                  fontSize: '16px',
-                  fontWeight: 800,
-                  fontFamily: 'var(--font-mono)',
-                  color: allItemsChecked ? 'var(--color-success)' : 'var(--text-primary)',
-                }}
-              >
-                {totalScannedUnits} / {totalOrderedUnits}
-              </span>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500 }}>
-                {totalOrderedUnits === 1 ? 'item' : 'itens'}
-              </span>
-            </div>
+            />
           </div>
         </div>
       </div>
@@ -1318,23 +1216,27 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         </div>
       )}
 
-      {/* Main Grid: Left Scanner Console + Right Order Items List */}
-      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1.15fr 1fr', gap: isMobile ? '12px' : '16px' }}>
-        {/* Left Console: Scanner Input & Progress */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px', padding: isMobile ? '14px' : '22px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Barcode size={18} color="var(--text-primary)" />
-              <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                Leitor de Código de Barras
-              </h2>
-            </div>
-            <span style={{ fontSize: '11.5px', color: 'var(--color-success)', fontWeight: 600 }}>
-              🟢 Leitor Ativo
-            </span>
+      {/* Main Grid: Scanner Console + Clean Order Items Checklist */}
+      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1fr 1.15fr', gap: isMobile ? '14px' : '16px', alignItems: 'start' }}>
+        {/* Left Console: Scanner Controls */}
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            padding: isMobile ? '16px' : '22px',
+            borderRadius: isMobile ? '14px' : '16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Barcode size={17} color="var(--text-secondary)" />
+            <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
+              Leitura de Código
+            </h2>
           </div>
 
-          {/* Prominent Camera Scanner Trigger (Shopee-speed live camera reading) */}
+          {/* Primary Camera Scanner Trigger */}
           <button
             type="button"
             className="btn btn-primary"
@@ -1342,25 +1244,24 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             style={{
               width: '100%',
               minHeight: '48px',
-              borderRadius: '14px',
+              borderRadius: '12px',
               fontSize: '14px',
-              fontWeight: 700,
+              fontWeight: 600,
               justifyContent: 'center',
-              gap: '9px',
-              boxShadow: '0 4px 14px rgba(17, 24, 39, 0.14)',
+              gap: '8px',
             }}
           >
             <Camera size={18} />
-            <span>Ler Código de Barras / QR com a Câmera</span>
+            <span>Escanear com Câmera</span>
           </button>
 
-          {/* Scanner Form */}
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          {/* Clean Barcode / Physical Scanner Input */}
+          <form onSubmit={handleSubmit}>
             <div style={{ position: 'relative' }}>
               <input
                 ref={barcodeInputRef}
                 type="text"
-                placeholder="Bipe o código de barras ou digite o SKU..."
+                placeholder="Bipar com leitor ou digitar código..."
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
                 autoFocus
@@ -1368,12 +1269,11 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                   width: '100%',
                   height: '44px',
                   padding: '0 14px 0 40px',
-                  borderRadius: '10px',
-                  border: '1.5px solid var(--border-light)',
+                  borderRadius: '12px',
+                  border: '1px solid var(--border-light)',
                   background: 'var(--bg-input)',
                   color: 'var(--text-primary)',
                   fontSize: '13.5px',
-                  fontFamily: 'var(--font-mono)',
                   outline: 'none',
                   transition: 'border-color var(--transition-fast)',
                 }}
@@ -1385,200 +1285,177 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                 }}
               />
               <Barcode
-                size={17}
+                size={16}
                 color="var(--text-muted)"
-                style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)' }}
+                style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
               />
-            </div>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Pressione Enter após escanear o código do produto
-            </span>
-
-            {/* Quick Simulation Chips for manual testing without physical scanner */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                Atalhos de teste:
-              </span>
-              {currentOrder.items.map((it) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  onClick={() => handleScan(it.variant_sku)}
-                  style={{
-                    fontSize: '11px',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 600,
-                    padding: '2px 9px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-light)',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                  }}
-                  title={`Simular leitura do SKU ${it.variant_sku}`}
-                >
-                  + {it.variant_sku}
-                </button>
-              ))}
             </div>
           </form>
 
-            {/* Live Feedback Toast */}
-            {feedbackMessage && (
-              <div
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: '8px',
-                  background:
-                    feedbackMessage.type === 'success'
-                      ? 'var(--color-success-bg)'
-                      : feedbackMessage.type === 'warning'
-                      ? '#FEF3C7'
-                      : 'var(--color-danger-bg)',
-                  border: `1px solid ${
-                    feedbackMessage.type === 'success'
-                      ? 'var(--color-success-border)'
-                      : feedbackMessage.type === 'warning'
-                      ? '#F59E0B'
-                      : 'var(--color-danger-border)'
-                  }`,
-                  color:
-                    feedbackMessage.type === 'success'
-                      ? 'var(--color-success)'
-                      : feedbackMessage.type === 'warning'
-                      ? '#B45309'
-                      : 'var(--color-danger)',
-                  fontWeight: 600,
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                {feedbackMessage.type === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
-                <span>{feedbackMessage.text}</span>
-              </div>
-            )}
-
-            {/* Progress Bar */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: 'auto', paddingTop: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Progresso da Separação</span>
-                <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {totalScannedUnits} de {totalOrderedUnits} unidades ({Math.round((totalScannedUnits / totalOrderedUnits) * 100)}%)
-                </span>
-              </div>
-              <div
-                style={{
-                  width: '100%',
-                  height: '8px',
-                  borderRadius: '4px',
-                  background: 'var(--border-light)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    width: `${Math.min(100, Math.round((totalScannedUnits / totalOrderedUnits) * 100))}%`,
-                    height: '100%',
-                    background: allItemsChecked ? 'var(--color-success)' : 'var(--helen-black)',
-                    transition: 'width 0.3s ease',
-                  }}
-                />
-              </div>
+          {/* Live Feedback Banner */}
+          {feedbackMessage && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '10px',
+                background:
+                  feedbackMessage.type === 'success'
+                    ? 'var(--color-success-bg)'
+                    : feedbackMessage.type === 'warning'
+                    ? '#FEF3C7'
+                    : 'var(--color-danger-bg)',
+                border: `1px solid ${
+                  feedbackMessage.type === 'success'
+                    ? 'var(--color-success-border)'
+                    : feedbackMessage.type === 'warning'
+                    ? '#F59E0B'
+                    : 'var(--color-danger-border)'
+                }`,
+                color:
+                  feedbackMessage.type === 'success'
+                    ? 'var(--color-success)'
+                    : feedbackMessage.type === 'warning'
+                    ? '#B45309'
+                    : 'var(--color-danger)',
+                fontWeight: 600,
+                fontSize: '12.5px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              {feedbackMessage.type === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+              <span>{feedbackMessage.text}</span>
             </div>
+          )}
 
-            {/* Finalize Button */}
-            <div style={{ paddingTop: '8px', borderTop: '1px solid var(--border-subtle)' }}>
-              <button
-                type="button"
-                disabled={!isAssociatedWithOrder || !allItemsChecked}
-                onClick={handleFinalizeOrderPicking}
-                className="btn btn-primary"
-                style={{
-                  width: '100%',
-                  justifyContent: 'center',
-                  padding: '11px 18px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: allItemsChecked ? '#10B981' : 'var(--helen-black)',
-                  opacity: isAssociatedWithOrder && allItemsChecked ? 1 : 0.45,
-                  cursor: isAssociatedWithOrder && allItemsChecked ? 'pointer' : 'not-allowed',
-                }}
-              >
-                <CheckCircle2 size={16} />
-                <span>Finalizar Bipagem e Enviar para Conferidos</span>
-                <ArrowRight size={15} />
-              </button>
-            </div>
+          {/* Finalize Button */}
+          <div style={{ paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
+            <button
+              type="button"
+              disabled={!isAssociatedWithOrder || !allItemsChecked}
+              onClick={handleFinalizeOrderPicking}
+              className="btn btn-primary"
+              style={{
+                width: '100%',
+                minHeight: '46px',
+                justifyContent: 'center',
+                borderRadius: '12px',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                background: allItemsChecked ? '#10B981' : 'var(--helen-black)',
+                borderColor: allItemsChecked ? '#10B981' : 'var(--helen-black)',
+                opacity: isAssociatedWithOrder && allItemsChecked ? 1 : 0.4,
+                cursor: isAssociatedWithOrder && allItemsChecked ? 'pointer' : 'not-allowed',
+              }}
+            >
+              <CheckCircle2 size={16} />
+              <span>Finalizar Bipagem</span>
+              <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* Right Console: Clean Structured Order Checklist (sem SKU, sem poluição visual) */}
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            padding: 0,
+            borderRadius: isMobile ? '14px' : '16px',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              padding: isMobile ? '14px 16px' : '16px 20px',
+              borderBottom: '1px solid var(--border-light)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              background: 'var(--bg-surface)',
+            }}
+          >
+            <h2 style={{ fontSize: '14.5px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
+              Itens do Pedido
+            </h2>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+              {currentOrder?.items.length || 0} {currentOrder?.items.length === 1 ? 'produto' : 'produtos'}
+            </span>
           </div>
 
-          {/* Right Console: Order Items List */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: isMobile ? '14px' : '18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                Itens do Pedido ({currentOrder?.items.length})
-              </h2>
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {currentOrder?.items.map((item, idx) => {
+              const isItemChecked = item.status === 'CHECKED' || item.quantity_scanned >= item.quantity_ordered;
+              const isOverScanned = item.quantity_scanned > item.quantity_ordered;
 
-              {currentOrder?.assigned_to_name && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    color: 'var(--text-secondary)',
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-light)',
-                    padding: '2px 8px',
-                    borderRadius: 'var(--radius-pill)',
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    if (isAssociatedWithOrder) {
+                      handleScan(item.variant_sku);
+                    }
                   }}
+                  style={{
+                    padding: isMobile ? '14px 16px' : '14px 20px',
+                    borderBottom:
+                      idx < (currentOrder?.items.length || 0) - 1
+                        ? '1px solid var(--border-subtle)'
+                        : 'none',
+                    background: isItemChecked ? 'var(--bg-surface)' : 'var(--bg-card)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '14px',
+                    cursor: isAssociatedWithOrder ? 'pointer' : 'default',
+                    transition: 'background var(--transition-fast)',
+                  }}
+                  title={isAssociatedWithOrder ? 'Toque para conferir este produto' : ''}
                 >
-                  <UserIcon size={11} />
-                  {currentOrder.assigned_to_name}
-                </span>
-              )}
-            </div>
+                  {/* Left: Status Circle + Name + Color/Unit/Location */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        width: '20px',
+                        height: '20px',
+                        marginTop: '2px',
+                        borderRadius: '50%',
+                        border: isOverScanned
+                          ? '1.5px solid #D97706'
+                          : isItemChecked
+                          ? '1.5px solid #10B981'
+                          : '1.5px solid var(--border-hover)',
+                        background: isItemChecked && !isOverScanned ? '#10B981' : 'transparent',
+                        color: isOverScanned ? '#D97706' : '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {isOverScanned ? (
+                        <AlertTriangle size={11} />
+                      ) : isItemChecked ? (
+                        <CheckCircle2 size={13} strokeWidth={2.5} />
+                      ) : null}
+                    </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {currentOrder?.items.map((item) => {
-                const isItemChecked = item.status === 'CHECKED' || item.quantity_scanned >= item.quantity_ordered;
-                const isOverScanned = item.quantity_scanned > item.quantity_ordered;
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      if (isAssociatedWithOrder) {
-                        handleScan(item.variant_sku);
-                      }
-                    }}
-                    style={{
-                      padding: '12px 14px',
-                      borderRadius: '10px',
-                      background: isItemChecked ? 'var(--bg-surface)' : 'var(--bg-card)',
-                      border: isOverScanned
-                        ? '1.5px solid #F59E0B'
-                        : isItemChecked
-                        ? '1px solid var(--color-success-border)'
-                        : '1px solid var(--border-light)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                      cursor: isAssociatedWithOrder ? 'pointer' : 'default',
-                      transition: 'border-color var(--transition-fast)',
-                    }}
-                    title={isAssociatedWithOrder ? 'Clique para bipar este produto' : ''}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                          color: isItemChecked ? 'var(--text-secondary)' : 'var(--text-primary)',
+                          textDecoration: isItemChecked && !isOverScanned ? 'line-through' : 'none',
+                          lineHeight: 1.3,
+                        }}
+                      >
                         {item.product_name}
                       </div>
 
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                         {item.collection_code && (
                           <HashtagSwatch
                             collectionCode={item.collection_code}
@@ -1588,40 +1465,61 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                           />
                         )}
                         <UomBadge uom={item.uom_type} />
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          SKU: <strong>{item.variant_sku}</strong>
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: 'var(--text-secondary)' }}>
-                          <MapPin size={11} color="var(--text-muted)" />
-                          {item.location_code}
-                        </span>
+                        {item.location_code && (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '11.5px',
+                              fontWeight: 500,
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <MapPin size={11} color="var(--text-muted)" />
+                            {item.location_code}
+                          </span>
+                        )}
                       </div>
-                    </div>
-
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        {item.quantity_scanned} / {item.quantity_ordered}
-                      </div>
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          color: isOverScanned
-                            ? '#B45309'
-                            : isItemChecked
-                            ? 'var(--color-success)'
-                            : 'var(--text-muted)',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {isOverScanned ? '⚠️ Excesso' : isItemChecked ? '✓ Bipado' : 'Pendente'}
-                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Right: Clean Tabular Quantity Counter */}
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div
+                      style={{
+                        fontSize: '14.5px',
+                        fontWeight: 700,
+                        color: isOverScanned
+                          ? '#B45309'
+                          : isItemChecked
+                          ? '#059669'
+                          : 'var(--text-primary)',
+                      }}
+                    >
+                      {item.quantity_scanned} / {item.quantity_ordered}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 500,
+                        color: isOverScanned
+                          ? '#B45309'
+                          : isItemChecked
+                          ? '#059669'
+                          : 'var(--text-muted)',
+                        marginTop: '1px',
+                      }}
+                    >
+                      {isOverScanned ? 'Excesso' : isItemChecked ? 'Conferido' : 'Pendente'}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
+      </div>
 
       {/* Modal de Alerta de Divergência na Bipagem */}
       {divergenceAlert && (
