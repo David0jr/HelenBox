@@ -22,6 +22,10 @@ import { useViewport } from '../shared/hooks/useViewport';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
 import { useAuth } from '../features/auth';
+import { helenboxApi, isBackendApiEnabled, ApiClientError } from '../shared/api/helenboxApi';
+
+const isUuidLike = (val?: string | null) =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
 interface OrdersPageProps {
   orders?: Order[];
@@ -196,7 +200,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [singleOrderNotice, setSingleOrderNotice] = useState<string | null>(null);
 
   // Step 1: Operator clicks "Separar Pedido" -> locks order to current user, saves & redirects straight to Bipagem
-  const handleClaimAndStartPicking = (ord: Order) => {
+  const handleClaimAndStartPicking = async (ord: Order) => {
     if (!appContext.setOrders) return;
 
     // Enforce strict "1 pedido por vez" rule
@@ -211,18 +215,35 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     const userId = currentUserId;
     const userName = currentUser?.name || 'Operador';
 
-    appContext.setOrders((prev) =>
-      prev.map((o) =>
-        o.id === ord.id
-          ? {
-              ...o,
-              status: 'PICKING',
-              assigned_to_id: userId,
-              assigned_to_name: userName,
-            }
-          : o
-      )
-    );
+    // Trava atômica no backend quando conectado (impede 2 celulares pegarem o mesmo pedido)
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED' && isUuidLike(ord.id)) {
+      try {
+        const claimed = await helenboxApi.claimOrder(ord.id);
+        appContext.setOrders((prev) => prev.map((o) => (o.id === ord.id ? claimed : o)));
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Este pedido já foi assumido por outro operador.';
+        setSingleOrderNotice(message);
+        setTimeout(() => setSingleOrderNotice(null), 5500);
+        void appContext.refreshFromBackend();
+        return;
+      }
+    } else {
+      appContext.setOrders((prev) =>
+        prev.map((o) =>
+          o.id === ord.id
+            ? {
+                ...o,
+                status: 'PICKING',
+                assigned_to_id: userId,
+                assigned_to_name: userName,
+              }
+            : o
+        )
+      );
+    }
 
     if (appContext.setActivePickingOrderId) {
       appContext.setActivePickingOrderId(ord.id);
@@ -320,6 +341,15 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         appContext.setActivePickingOrderId(null);
       }
     }
+
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED' && isUuidLike(orderId)) {
+      helenboxApi
+        .changeOrderStatus(orderId, newStatus)
+        .then((updated) => {
+          appContext.setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+        })
+        .catch(() => {});
+    }
   };
 
   const shopeeCount = useMemo(() => orders.filter((o) => o.channel === 'SHOPEE').length, [orders]);
@@ -329,6 +359,31 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     if (!appContext.setOrders || newOrders.length === 0) return;
 
     appContext.setOrders((prev) => [...newOrders, ...prev]);
+
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED') {
+      newOrders.forEach((ord) => {
+        helenboxApi
+          .createOrder({
+            order_number: ord.order_number,
+            channel: ord.channel === 'SHOPEE' || ord.channel === 'KYTE' ? ord.channel : 'MANUAL',
+            customer_name: ord.customer_name,
+            seller_name: ord.seller_name,
+            raw_receipt_text: ord.notes,
+            items: ord.items.map((it) => ({
+              variant_sku: it.variant_sku,
+              product_name: it.product_name,
+              collection_code: it.collection_code,
+              color_code: it.color_code,
+              uom_type: it.uom_type,
+              quantity_ordered: it.quantity_ordered,
+            })),
+          })
+          .then((persisted) => {
+            appContext.setOrders((prev) => prev.map((o) => (o.id === ord.id ? persisted : o)));
+          })
+          .catch(() => {});
+      });
+    }
 
     if (appContext.setLogs) {
       appContext.setLogs((prev) => [

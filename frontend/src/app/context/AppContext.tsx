@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import {
+  helenboxApi,
+  isBackendApiEnabled,
+  API_BASE_URL,
+  type LocalMigrationPayload,
+  type LocalMigrationSummary,
+} from '../../shared/api/helenboxApi';
+import { getVariantUnitBarcodes, getVariantBoxBarcodes } from '../../shared/lib/barcodeLookup';
 import type {
   Product,
   ProductVariant,
@@ -73,6 +81,13 @@ export interface InvoiceConfirmFeedResult {
 }
 
 interface AppContextValue {
+  // Backend Connectivity & Local Phone Migration
+  backendStatus: 'LOCAL' | 'CONNECTED' | 'OFFLINE';
+  backendUrl: string;
+  isSyncingBackend: boolean;
+  refreshFromBackend: () => Promise<boolean>;
+  syncLocalPhoneDataToBackend: () => Promise<LocalMigrationSummary>;
+
   // Theme
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -281,6 +296,16 @@ const DEFAULT_SHELVES: StorageShelf[] = [
 export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, updateUserProfile } = useAuth();
 
+  // Backend Connectivity State
+  const [backendStatus, setBackendStatus] = useState<'LOCAL' | 'CONNECTED' | 'OFFLINE'>(() =>
+    isBackendApiEnabled() ? 'OFFLINE' : 'LOCAL'
+  );
+  const [isSyncingBackend, setIsSyncingBackend] = useState(false);
+  const backendConnectedRef = useRef(false);
+
+  const isUuidLike = (val?: string | null) =>
+    Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
   // Theme state
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('helenbox_theme') as 'light' | 'dark') || 'light';
@@ -421,6 +446,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         },
       ];
     });
+    if (isBackendApiEnabled() && backendConnectedRef.current) {
+      helenboxApi
+        .createWarehouse({ code: newWh.code, name: newWh.name, address: newWh.address })
+        .then((created) => {
+          setWarehouses((prev) => prev.map((item) => (item.id === id ? created : item)));
+        })
+        .catch(() => {});
+    }
   };
 
   const updateWarehouse = (updated: Warehouse) => {
@@ -444,6 +477,19 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const id = 'id' in f && f.id ? f.id : `floor-${Date.now()}`;
     const newFloor: StorageFloor = { ...f, id };
     setStorageFloors((prev) => [...prev, newFloor]);
+    if (isBackendApiEnabled() && backendConnectedRef.current) {
+      helenboxApi
+        .createFloor({
+          warehouse_code: newFloor.warehouse_code,
+          code: newFloor.code,
+          name: newFloor.name,
+          description: newFloor.description,
+        })
+        .then((created) => {
+          setStorageFloors((prev) => prev.map((item) => (item.id === id ? created : item)));
+        })
+        .catch(() => {});
+    }
   };
 
   const updateStorageFloor = (updated: StorageFloor) => {
@@ -468,16 +514,38 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         prev.filter((a) => !(a.warehouse_code === targetFloor.warehouse_code && a.floor_code === targetFloor.code))
       );
     }
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(floorId)) {
+      helenboxApi.deleteFloor(floorId).catch(() => {});
+    }
   };
 
   const addStorageAisle = (a: Omit<StorageAisle, 'id'> | StorageAisle) => {
     const id = 'id' in a && a.id ? a.id : `aisle-${Date.now()}`;
     const newAisle: StorageAisle = { ...a, floor_code: a.floor_code || 'P1', id };
     setStorageAisles((prev) => [...prev, newAisle]);
+    if (isBackendApiEnabled() && backendConnectedRef.current) {
+      helenboxApi
+        .createAisle({
+          warehouse_code: newAisle.warehouse_code,
+          floor_code: newAisle.floor_code || 'P1',
+          code: newAisle.code,
+          name: newAisle.name,
+          description: newAisle.description,
+        })
+        .then((created) => {
+          setStorageAisles((prev) => prev.map((item) => (item.id === id ? created : item)));
+        })
+        .catch(() => {});
+    }
   };
 
   const updateStorageAisle = (updated: StorageAisle) => {
     setStorageAisles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updated.id)) {
+      helenboxApi
+        .updateAisle(updated.id, { name: updated.name, description: updated.description })
+        .catch(() => {});
+    }
   };
 
   const deleteStorageAisle = (aisleId: string) => {
@@ -487,6 +555,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setStorageShelves((prev) =>
         prev.filter((s) => !(s.warehouse_code === targetAisle.warehouse_code && s.aisle_code === targetAisle.code))
       );
+    }
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(aisleId)) {
+      helenboxApi.deleteAisle(aisleId).catch(() => {});
     }
   };
 
@@ -606,6 +677,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     delta.deletedIds = delta.deletedIds.filter((id) => id !== productToSave.id);
     writeProductsDelta(delta);
 
+    if (isBackendApiEnabled() && backendConnectedRef.current) {
+      helenboxApi
+        .createProduct(productToSave)
+        .then((created) => {
+          setProducts((prev) => prev.map((p) => (p.id === productToSave.id ? created : p)));
+        })
+        .catch(() => {});
+    }
+
     const candidateSkus = new Set(
       [
         productToSave.supplier_code,
@@ -676,6 +756,38 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const delta = readProductsDelta();
     delta.updatedById[normalizedProd.id] = normalizedProd;
     writeProductsDelta(delta);
+
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(normalizedProd.id)) {
+      const unitCodes = firstVar ? getVariantUnitBarcodes(firstVar) : [];
+      const boxCodes = firstVar ? getVariantBoxBarcodes(firstVar) : [];
+      helenboxApi
+        .updateProduct(normalizedProd.id, {
+          name_pt: normalizedProd.name_pt,
+          supplier_code: normalizedProd.supplier_code,
+          category: normalizedProd.category,
+          variant:
+            firstVar && isUuidLike(firstVar.id)
+              ? {
+                  id: firstVar.id,
+                  variant_sku: firstVar.variant_sku,
+                  aroma_flavor: firstVar.aroma_flavor || null,
+                  packaging_info: firstVar.packaging_info || null,
+                  stock_units: firstVar.stock_units,
+                  boxes_count: firstVar.boxes_count,
+                  units_per_box: firstVar.units_per_box,
+                  is_mixed_box: Boolean(firstVar.is_mixed_box),
+                  box_numbers: firstVar.box_numbers || null,
+                  warehouse_code: firstVar.warehouse_code,
+                  floor_code: firstVar.floor || 'P1',
+                  aisle_code: firstVar.aisle || 'A',
+                }
+              : undefined,
+          unit_barcodes: unitCodes,
+          box_barcodes: boxCodes,
+          apply_barcodes_to_all: normalizedProd.variants.length > 1,
+        })
+        .catch(() => {});
+    }
 
     setLogs((prev) => [
       {
@@ -755,6 +867,18 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     delta.updatedById[updatedProd.id] = updatedProd;
     writeProductsDelta(delta);
 
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updatedProd.id)) {
+      helenboxApi
+        .linkBarcode({
+          barcode: cleanBarcode,
+          productId: updatedProd.id,
+          variantId: applyAll ? null : isUuidLike(options?.variantId) ? options?.variantId || null : null,
+          kind: isBox ? 'BOX' : 'UNIT',
+          multiplier: isBox ? boxQty : 1,
+        })
+        .catch(() => {});
+    }
+
     setLogs((prev) => [
       {
         id: `log-link-ean-${Date.now()}`,
@@ -780,6 +904,10 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     delete delta.updatedById[productId];
     if (!delta.deletedIds.includes(productId)) delta.deletedIds.push(productId);
     writeProductsDelta(delta);
+
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(productId)) {
+      helenboxApi.deleteProduct(productId).catch(() => {});
+    }
 
     if (target) {
       setLogs((prev) => [
@@ -859,6 +987,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       return nextList;
     });
+
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(variantId)) {
+      helenboxApi
+        .relocateVariant({
+          variantId,
+          warehouseCode: target.warehouse_code,
+          floorCode: targetFloor,
+          aisleCode: target.aisle,
+        })
+        .catch(() => {});
+    }
   };
 
   // ============================================================================
@@ -1482,7 +1621,171 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  // ============================================================================
+  // CONEXÃO COM BACKEND HEXAGONAL + MIGRAÇÃO SEGURA DE DADOS LOCAIS DO APARELHO
+  // ============================================================================
+  const refreshFromBackend = useCallback(async (): Promise<boolean> => {
+    if (!isBackendApiEnabled()) {
+      backendConnectedRef.current = false;
+      setBackendStatus('LOCAL');
+      return false;
+    }
+
+    setIsSyncingBackend(true);
+    try {
+      await helenboxApi.health();
+      backendConnectedRef.current = true;
+      setBackendStatus('CONNECTED');
+
+      const [structureRes, ordersRes, activeOrderRes, logsRes, productsRes] = await Promise.allSettled([
+        helenboxApi.getWarehouseStructure(),
+        helenboxApi.listOrders(),
+        helenboxApi.getMyActiveOrder(),
+        helenboxApi.listAuditLogs({ page: 1, limit: 100 }),
+        helenboxApi.listProducts({ page: 1, limit: 100 }),
+      ]);
+
+      if (structureRes.status === 'fulfilled') {
+        const { warehouses: whs, floors: fls, aisles: ais } = structureRes.value;
+        if (whs.length > 0) {
+          setWarehouses(whs);
+          setCurrentWarehouse((prev) => whs.find((w) => w.code === prev.code) || whs[0]);
+        }
+        if (fls.length > 0) setStorageFloors(fls);
+        if (ais.length > 0) setStorageAisles(ais);
+      }
+
+      if (ordersRes.status === 'fulfilled' && ordersRes.value.length > 0) {
+        setOrders(ordersRes.value);
+      }
+
+      if (activeOrderRes.status === 'fulfilled' && activeOrderRes.value.activeOrder) {
+        setActivePickingOrderId(activeOrderRes.value.activeOrder.id);
+      }
+
+      if (logsRes.status === 'fulfilled' && logsRes.value.items.length > 0) {
+        setLogs(logsRes.value.items);
+      }
+
+      if (productsRes.status === 'fulfilled' && productsRes.value.items.length > 0) {
+        const backendItems = productsRes.value.items;
+        setProducts((prev) => {
+          const bySupplier = new Map<string, Product & { variants: ProductVariant[] }>();
+          for (const bp of backendItems) {
+            bySupplier.set(bp.supplier_code.trim().toUpperCase(), bp);
+          }
+          const matchedKeys = new Set<string>();
+          const merged = prev.map((localProd) => {
+            const key = localProd.supplier_code.trim().toUpperCase();
+            const match = bySupplier.get(key);
+            if (match) {
+              matchedKeys.add(key);
+              return match;
+            }
+            return localProd;
+          });
+          const extraFromBackend = backendItems.filter(
+            (bp) => !matchedKeys.has(bp.supplier_code.trim().toUpperCase())
+          );
+          return [...extraFromBackend, ...merged];
+        });
+      }
+
+      return true;
+    } catch {
+      backendConnectedRef.current = false;
+      setBackendStatus('OFFLINE');
+      return false;
+    } finally {
+      setIsSyncingBackend(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isBackendApiEnabled()) return;
+    void refreshFromBackend();
+  }, [refreshFromBackend, user?.id]);
+
+  const syncLocalPhoneDataToBackend = useCallback(async (): Promise<LocalMigrationSummary> => {
+    if (!isBackendApiEnabled()) {
+      throw new Error('Backend não configurado. Defina VITE_API_URL no frontend/.env.');
+    }
+
+    setIsSyncingBackend(true);
+    try {
+      const delta = readProductsDelta();
+      const touchedProducts = [...delta.added, ...Object.values(delta.updatedById)];
+
+      const barcodeLinksMap = new Map<
+        string,
+        { supplier_code: string; barcode: string; kind: 'UNIT' | 'BOX'; multiplier?: number }
+      >();
+
+      for (const prod of touchedProducts) {
+        const supplierCode = (prod.supplier_code || '').trim();
+        if (!supplierCode) continue;
+        for (const v of prod.variants || []) {
+          for (const code of getVariantUnitBarcodes(v)) {
+            const key = `${supplierCode.toUpperCase()}|${code}|UNIT`;
+            if (!barcodeLinksMap.has(key)) {
+              barcodeLinksMap.set(key, {
+                supplier_code: supplierCode,
+                barcode: code,
+                kind: 'UNIT',
+                multiplier: 1,
+              });
+            }
+          }
+          for (const code of getVariantBoxBarcodes(v)) {
+            const key = `${supplierCode.toUpperCase()}|${code}|BOX`;
+            if (!barcodeLinksMap.has(key)) {
+              barcodeLinksMap.set(key, {
+                supplier_code: supplierCode,
+                barcode: code,
+                kind: 'BOX',
+                multiplier: Math.max(2, v.units_per_box || 12),
+              });
+            }
+          }
+        }
+      }
+
+      const payload: LocalMigrationPayload = {
+        warehouses: warehouses.map((w) => ({
+          code: w.code,
+          name: w.name,
+          address: w.address,
+        })),
+        floors: storageFloors.map((f) => ({
+          warehouse_code: f.warehouse_code,
+          code: f.code,
+          name: f.name,
+          description: f.description,
+        })),
+        aisles: storageAisles.map((a) => ({
+          warehouse_code: a.warehouse_code,
+          floor_code: a.floor_code || 'P1',
+          code: a.code,
+          name: a.name,
+          description: a.description,
+        })),
+        barcodeLinks: Array.from(barcodeLinksMap.values()),
+      };
+
+      const summary = await helenboxApi.migrateLocalPhoneData(payload);
+      await refreshFromBackend();
+      return summary;
+    } finally {
+      setIsSyncingBackend(false);
+    }
+  }, [warehouses, storageFloors, storageAisles, refreshFromBackend]);
+
   const value: AppContextValue = {
+    backendStatus,
+    backendUrl: API_BASE_URL,
+    isSyncingBackend,
+    refreshFromBackend,
+    syncLocalPhoneDataToBackend,
     theme,
     toggleTheme,
     warehouses,

@@ -4,6 +4,7 @@ import type { AuthContextValue, LoginCredentials } from './types';
 import { generateMockJWT, decodeAndValidateJWT } from './jwt';
 import { authStorage } from './authStorage';
 import { resolveMockUser } from './mockAccounts';
+import { getSupabaseBrowserClient, isSupabaseAuthConfigured } from '../../shared/api/supabaseBrowserClient';
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -13,8 +14,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [lastSimulatedCode, setLastSimulatedCode] = useState<string | null>(null);
 
-  // Initialize auth from storage on mount
+  // Initialize auth from Supabase session (when configured) or local storage fallback
   useEffect(() => {
+    const supabase = getSupabaseBrowserClient();
+    if (supabase && isSupabaseAuthConfigured) {
+      let mounted = true;
+      const syncSession = async () => {
+        const { data } = await supabase.auth.getSession();
+        if (!mounted) return;
+        const session = data.session;
+        if (session?.user) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('name, email, role, avatar_url, active')
+            .eq('id', session.user.id)
+            .maybeSingle();
+          if (!mounted) return;
+          const mapped: User = {
+            id: session.user.id,
+            name: profile?.name || (session.user.user_metadata?.name as string) || session.user.email || 'Operador',
+            email: profile?.email || session.user.email || '',
+            role: profile?.role === 'ADMIN' ? 'ADMIN' : 'OPERATOR',
+            active: profile?.active !== false,
+            avatar_url: profile?.avatar_url || undefined,
+          };
+          setToken(session.access_token);
+          setUser(mapped);
+        }
+        setIsLoading(false);
+      };
+      syncSession();
+
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!session?.user) {
+          setToken(null);
+          setUser(null);
+        } else {
+          setToken(session.access_token);
+        }
+      });
+
+      return () => {
+        mounted = false;
+        sub.subscription.unsubscribe();
+      };
+    }
+
     const storedToken = authStorage.getToken();
     const storedUser = authStorage.getUser();
 
@@ -25,7 +70,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (storedUser) {
           setUser(storedUser);
         } else {
-          // Reconstruct user from JWT payload
           setUser({
             id: validation.payload.sub,
             name: validation.payload.name,
@@ -36,7 +80,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
       } else {
-        // Token expired or corrupted, clear it
         authStorage.clear();
         setToken(null);
         setUser(null);
@@ -47,15 +90,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async ({ email, password, rememberMe = true }: LoginCredentials) => {
     setIsLoading(true);
-    // Simulate brief network delay for realism (300ms)
-    await new Promise((resolve) => setTimeout(resolve, 300));
 
-    // Per user requirement: allow ANY credentials for mock testing
     if (!email || !password) {
       setIsLoading(false);
       throw new Error('Informe o e-mail e a senha.');
     }
 
+    const supabase = getSupabaseBrowserClient();
+    if (supabase && isSupabaseAuthConfigured) {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error || !data.session || !data.user) {
+        setIsLoading(false);
+        throw new Error(error?.message || 'E-mail ou senha inválidos.');
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('name, email, role, avatar_url, active')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      const resolvedUser: User = {
+        id: data.user.id,
+        name: profile?.name || (data.user.user_metadata?.name as string) || email.split('@')[0],
+        email: profile?.email || data.user.email || email,
+        role: profile?.role === 'ADMIN' ? 'ADMIN' : 'OPERATOR',
+        active: profile?.active !== false,
+        avatar_url: profile?.avatar_url || undefined,
+      };
+      setToken(data.session.access_token);
+      setUser(resolvedUser);
+      setIsLoading(false);
+      return;
+    }
+
+    // Local fallback when Supabase env vars are not configured
+    await new Promise((resolve) => setTimeout(resolve, 250));
     const resolvedUser = resolveMockUser(email);
     const mockToken = generateMockJWT(resolvedUser);
 
@@ -76,6 +146,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(() => {
+    const supabase = getSupabaseBrowserClient();
+    if (supabase && isSupabaseAuthConfigured) {
+      supabase.auth.signOut().catch(() => {});
+    }
     authStorage.clear();
     setToken(null);
     setUser(null);

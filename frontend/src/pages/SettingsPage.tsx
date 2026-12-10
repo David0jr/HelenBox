@@ -9,6 +9,9 @@ import {
   EyeOff,
   User as UserIcon,
   Camera,
+  Database,
+  RefreshCw,
+  UploadCloud,
 } from 'lucide-react';
 import type { User } from '../shared/types';
 import { useAuth } from '../features/auth';
@@ -89,7 +92,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   // Status feedback
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isMigratingLocal, setIsMigratingLocal] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const handleTestBackendConnection = async () => {
+    setSyncFeedback(null);
+    const ok = await appContext.refreshFromBackend();
+    if (ok) {
+      setSyncFeedback({
+        type: 'success',
+        text: 'Conexão com o servidor confirmada e dados atualizados.',
+      });
+    } else {
+      setSyncFeedback({
+        type: 'error',
+        text: appContext.backendUrl
+          ? 'Não foi possível alcançar o servidor. Os dados locais deste aparelho continuam preservados.'
+          : 'Modo local ativo. Configure VITE_API_URL para conectar ao servidor.',
+      });
+    }
+  };
+
+  const handleSyncPhoneDataToDatabase = async () => {
+    setSyncFeedback(null);
+    setIsMigratingLocal(true);
+    try {
+      const summary = await appContext.syncLocalPhoneDataToBackend();
+      setSyncFeedback({
+        type: 'success',
+        text: `Sincronizado com sucesso: ${summary.warehousesSynced} galpões, ${summary.floorsSynced} pisos, ${summary.aislesSynced} ruas e ${summary.barcodesLinked} códigos de barras enviados para o banco.`,
+      });
+    } catch (err) {
+      setSyncFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao sincronizar dados locais.',
+      });
+    } finally {
+      setIsMigratingLocal(false);
+    }
+  };
 
   // Salvar tudo em uma ação unificada
   const handleSaveAll = (e: React.FormEvent) => {
@@ -807,6 +849,132 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 >
                   <Moon size={16} color="#8B5CF6" />
                   <span>Modo Escuro</span>
+                </button>
+              </div>
+            </div>
+
+            <div style={{ height: '1px', backgroundColor: 'var(--border-subtle)' }} />
+
+            {/* Bloco: Servidor e Banco de Dados */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Database size={16} color="var(--text-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    Servidor e Banco de Dados
+                  </span>
+                </div>
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    color:
+                      appContext.backendStatus === 'CONNECTED'
+                        ? 'var(--text-primary)'
+                        : 'var(--text-secondary)',
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    border: '1px solid var(--border-light)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  {appContext.backendStatus === 'CONNECTED'
+                    ? 'Conectado'
+                    : appContext.backendStatus === 'OFFLINE'
+                    ? 'Offline'
+                    : 'Modo Local'}
+                </span>
+              </div>
+
+              {appContext.backendUrl && (
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--text-muted)',
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  {appContext.backendUrl}
+                </div>
+              )}
+
+              {syncFeedback && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-light)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: syncFeedback.type === 'error' ? '#B91C1C' : 'var(--text-primary)',
+                    fontSize: '12.5px',
+                    fontWeight: 500,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {syncFeedback.text}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={handleSyncPhoneDataToDatabase}
+                  disabled={isMigratingLocal || appContext.backendStatus !== 'CONNECTED'}
+                  style={{
+                    height: '42px',
+                    padding: '0 16px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    backgroundColor:
+                      appContext.backendStatus === 'CONNECTED'
+                        ? 'var(--helen-black)'
+                        : 'var(--bg-surface)',
+                    color:
+                      appContext.backendStatus === 'CONNECTED'
+                        ? '#FFFFFF'
+                        : 'var(--text-muted)',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor:
+                      isMigratingLocal || appContext.backendStatus !== 'CONNECTED'
+                        ? 'not-allowed'
+                        : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <UploadCloud size={15} />
+                  <span>
+                    {isMigratingLocal
+                      ? 'Sincronizando aparelho...'
+                      : 'Sincronizar dados deste aparelho'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTestBackendConnection}
+                  disabled={appContext.isSyncingBackend}
+                  style={{
+                    height: '38px',
+                    padding: '0 14px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-light)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    cursor: appContext.isSyncingBackend ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>{appContext.isSyncingBackend ? 'Verificando...' : 'Testar conexão'}</span>
                 </button>
               </div>
             </div>

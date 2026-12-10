@@ -39,6 +39,10 @@ import { useViewport } from '../shared/hooks/useViewport';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
 import { useAuth } from '../features/auth';
+import { helenboxApi, isBackendApiEnabled } from '../shared/api/helenboxApi';
+
+const isUuidLike = (val?: string | null) =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
 interface PickingTerminalPageProps {
   orders?: Order[];
@@ -407,6 +411,20 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     };
 
     updateOrderInStore(updatedOrder);
+    if (
+      isBackendApiEnabled() &&
+      appContext.backendStatus === 'CONNECTED' &&
+      isUuidLike(currentOrder.id) &&
+      isUuidLike(targetItem.id)
+    ) {
+      helenboxApi
+        .scanOrderItem(currentOrder.id, {
+          itemId: targetItem.id,
+          incrementBy,
+          scannedCode: cleanCode,
+        })
+        .catch(() => {});
+    }
     setFeedbackMessage({
       text:
         incrementBy > 1
@@ -682,6 +700,14 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     };
 
     updateOrderInStore(updatedOrder);
+    if (
+      isBackendApiEnabled() &&
+      appContext.backendStatus === 'CONNECTED' &&
+      isUuidLike(currentOrder.id) &&
+      isUuidLike(itemId)
+    ) {
+      helenboxApi.decrementOrderItem(currentOrder.id, itemId).catch(() => {});
+    }
     setFeedbackMessage({
       text: `1 unidade removida de ${targetItem.product_name} (${nextQty}/${targetItem.quantity_ordered}).`,
       type: 'warning',
@@ -704,6 +730,14 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     };
 
     updateOrderInStore(updatedOrder);
+    if (
+      isBackendApiEnabled() &&
+      appContext.backendStatus === 'CONNECTED' &&
+      isUuidLike(currentOrder.id) &&
+      isUuidLike(itemId)
+    ) {
+      helenboxApi.removeOrderItem(currentOrder.id, itemId).catch(() => {});
+    }
     setFeedbackMessage({
       text: `Item removido do pedido: ${targetItem.product_name}.`,
       type: 'warning',
@@ -866,6 +900,16 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
     updateOrderInStore(updatedOrder);
 
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED' && isUuidLike(currentOrder.id)) {
+      helenboxApi
+        .registerDivergence(currentOrder.id, {
+          scannedCode: divergenceAlert.scannedCode,
+          divergenceType: divergenceAlert.divergenceType,
+          reason: finalReason,
+        })
+        .catch(() => {});
+    }
+
     if (appContext.setLogs) {
       appContext.setLogs((prev) => [
         {
@@ -910,6 +954,10 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
     updateOrderInStore(finalizedOrder);
     audioFeedback.playScanSuccess();
+
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED' && isUuidLike(currentOrder.id)) {
+      helenboxApi.finalizeOrder(currentOrder.id).catch(() => {});
+    }
 
     // 1. Clear active picking order in global AppContext
     if (appContext.setActivePickingOrderId) {
@@ -973,6 +1021,10 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     };
 
     updateOrderInStore(releasedOrder);
+
+    if (isBackendApiEnabled() && appContext.backendStatus === 'CONNECTED' && isUuidLike(currentOrder.id)) {
+      helenboxApi.cancelPicking(currentOrder.id).catch(() => {});
+    }
 
     if (appContext.setActivePickingOrderId) {
       appContext.setActivePickingOrderId(null);
