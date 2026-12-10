@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ChevronRight,
+  Edit2,
   Link2,
   Loader2,
   Package,
+  Plus,
   Search,
   Sparkles,
   X,
@@ -40,6 +42,7 @@ interface SharedBarcodeResolverModalProps {
   capture?: BarcodeScanCapture | null;
   activeOrder?: Order | null;
   mode: 'picking' | 'lookup' | 'relocate';
+  initialLinkMode?: boolean;
   allProducts?: (Product & { variants: ProductVariant[] })[];
   onLinkAnotherProduct?: (
     productId: string,
@@ -47,6 +50,8 @@ interface SharedBarcodeResolverModalProps {
     targetType: 'UNIT' | 'BOX',
     boxMultiplier?: number
   ) => (Product & { variants: ProductVariant[] }) | null;
+  onEditProduct?: (product: Product & { variants: ProductVariant[] }, variant?: ProductVariant) => void;
+  onCreateNewWithBarcode?: (barcode: string) => void;
   onResolve: (selection: ResolvedBarcodeSelection) => void;
   onClose: () => void;
 }
@@ -58,8 +63,11 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
   capture,
   activeOrder,
   mode,
+  initialLinkMode = false,
   allProducts = [],
   onLinkAnotherProduct,
+  onEditProduct,
+  onCreateNewWithBarcode,
   onResolve,
   onClose,
 }) => {
@@ -87,18 +95,18 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
     if (!isOpen) return;
     setColorQuery('');
     setProductQuery('');
-    setIsLinkingAnother(false);
+    setIsLinkingAnother(initialLinkMode || matches.length === 0);
     setLinkSearch('');
     setOcrHintText(null);
 
-    if (matches.length === 1) {
+    if (matches.length === 1 && !initialLinkMode) {
       setSelectedMatch(matches[0]);
       setLinkUnitType(matches[0].unitKind);
     } else {
       setSelectedMatch(null);
       setLinkUnitType(matches[0]?.unitKind || 'UNIT');
     }
-  }, [isOpen, scannedCode, matches]);
+  }, [isOpen, scannedCode, matches, initialLinkMode]);
 
   // Escape key closes modal
   useEffect(() => {
@@ -429,7 +437,7 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-            {(selectedMatch && matches.length > 1) || isLinkingAnother ? (
+            {(selectedMatch && matches.length > 1) || (isLinkingAnother && matches.length > 0) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -471,7 +479,9 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                 }}
               >
                 {isLinkingAnother
-                  ? 'Vincular EAN a outro produto'
+                  ? matches.length === 0
+                    ? 'Código não cadastrado'
+                    : 'Vincular EAN a outro produto'
                   : selectedMatch
                   ? `${selectedMatch.product.supplier_code} · Escolha a cor`
                   : 'Código compartilhado'}
@@ -699,6 +709,32 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                   ))
                 )}
               </div>
+
+              {onCreateNewWithBarcode && matches.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onCreateNewWithBarcode(scannedCode)}
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-surface-hover)',
+                    color: 'var(--text-primary)',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '7px',
+                    cursor: 'pointer',
+                    marginTop: '6px',
+                  }}
+                >
+                  <Plus size={15} />
+                  <span>Cadastrar como novo produto</span>
+                </button>
+              )}
             </>
           ) : !selectedMatch ? (
             /* STEP 1: PICK PRODUCT / COLLECTION SHARING THIS EAN */
@@ -740,9 +776,8 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                   const varCount = m.matchedVariants.length || m.product.variants.length;
 
                   return (
-                    <button
+                    <div
                       key={m.product.id}
-                      type="button"
                       onClick={() => handlePickProduct(m)}
                       style={{
                         width: '100%',
@@ -753,7 +788,7 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        gap: '12px',
+                        gap: '10px',
                         cursor: 'pointer',
                         textAlign: 'left',
                       }}
@@ -824,8 +859,37 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                           </div>
                         </div>
                       </div>
-                      <ChevronRight size={16} color="var(--text-muted)" style={{ flexShrink: 0 }} />
-                    </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                        {mode === 'lookup' && onEditProduct && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditProduct(m.product, m.matchedVariants[0] || m.product.variants[0]);
+                            }}
+                            title="Editar produto"
+                            style={{
+                              height: '32px',
+                              padding: '0 10px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-light)',
+                              background: 'var(--bg-surface-hover)',
+                              color: 'var(--text-primary)',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Edit2 size={12} />
+                            <span>Editar</span>
+                          </button>
+                        )}
+                        <ChevronRight size={16} color="var(--text-muted)" />
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -888,6 +952,30 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                     {selectedMatch.product.variants.length} cores disponíveis · {selectedMatch.product.location_summary}
                   </div>
                 </div>
+                {mode === 'lookup' && onEditProduct && (
+                  <button
+                    type="button"
+                    onClick={() => onEditProduct(selectedMatch.product, selectedMatch.matchedVariants[0] || selectedMatch.product.variants[0])}
+                    style={{
+                      height: '32px',
+                      padding: '0 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Edit2 size={12} />
+                    <span>Editar</span>
+                  </button>
+                )}
               </div>
 
               {/* Instant color number search */}

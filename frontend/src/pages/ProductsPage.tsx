@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Plus,
@@ -29,7 +30,7 @@ import {
 } from '../shared/lib/barcodeLookup';
 import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
 import { audioFeedback } from '../shared/lib/audioFeedback';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useViewport } from '../shared/hooks/useViewport';
 
 import { useApp } from '../app/context/AppContext';
@@ -60,6 +61,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const appContext = useApp();
   const products = propProducts || appContext.products;
   const navigate = useNavigate();
+  const location = useLocation();
   const { isMobile, isTablet } = useViewport();
   const onOpenLabelModal = propOnOpenLabelModal || appContext.openLabelModal;
   const onOpenRelocateModal = propOnOpenRelocateModal || appContext.openRelocateModal;
@@ -78,8 +80,23 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     scannedCode: string;
     matches: ProductBarcodeMatch[];
     capture?: BarcodeScanCapture | null;
+    initialLinkMode?: boolean;
   } | null>(null);
   const PAGE_SIZE = 10;
+
+  // Support deep-linking straight to Edit Modal (e.g. from global ProductDetailModal "Editar" button)
+  useEffect(() => {
+    const state = location.state as { editProductId?: string; editVariantId?: string } | null;
+    if (!state?.editProductId || products.length === 0) return;
+    const found = products.find((p) => p.id === state.editProductId);
+    if (found) {
+      const targetVar = state.editVariantId
+        ? found.variants.find((v) => v.id === state.editVariantId)
+        : found.variants[0];
+      openEditProductModal(found, targetVar);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, products]);
 
   useEffect(() => {
     if (!openMenuKey) return;
@@ -112,11 +129,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     const matches = findAllCatalogMatchesByBarcode(products, clean);
     if (matches.length === 0) {
       audioFeedback.playScanError();
-      setScanCameraFeedback({
-        text: `Código "${clean}" não encontrado no catálogo.`,
-        type: 'error',
+      setIsScanCameraOpen(false);
+      setScanCameraFeedback(null);
+      // Open resolver directly in link/create mode so operator can bind this EAN and edit immediately
+      setCatalogResolver({
+        scannedCode: clean,
+        matches: [],
+        capture: capture ?? null,
+        initialLinkMode: true,
       });
-      setTimeout(() => setScanCameraFeedback(null), 3000);
       return;
     }
 
@@ -132,11 +153,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       return;
     }
 
-    // Shared EAN (e.g. CGJ-3644 vs CGJ-4002PK, HTJM-1001/1002/1003, RZJY-17/24/161) OR multi-color polish
+    // Shared EAN (e.g. CGJ-3644 vs CGJ-4002PK, HTJM-1001/1002/1003, RZJY-17/22/24/161) OR multi-color polish
     setCatalogResolver({
       scannedCode: clean,
       matches,
       capture: capture ?? null,
+      initialLinkMode: false,
     });
   };
 
@@ -1706,8 +1728,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         </div>
       )}
 
-      {/* Modal: Editar Produto / Variação */}
-      {editingProductForm && (
+      {/* Modal: Editar Produto / Variação (portaled acima da barra inferior mobile) */}
+      {editingProductForm &&
+        createPortal(
         <div
           onClick={() => setEditingProductForm(null)}
           style={{
@@ -1718,7 +1741,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 1060,
+            zIndex: 2350,
             padding: isMobile ? '0' : '16px',
           }}
         >
@@ -2115,7 +2138,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Confirmar Exclusão de Produto / Variação */}
@@ -2201,6 +2225,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         matches={catalogResolver?.matches || []}
         capture={catalogResolver?.capture}
         mode="lookup"
+        initialLinkMode={Boolean(catalogResolver?.initialLinkMode)}
         allProducts={products}
         onLinkAnotherProduct={(prodId, bc, targetType, boxQty) =>
           appContext.linkBarcodeToProduct(prodId, bc, {
@@ -2209,6 +2234,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             boxMultiplier: boxQty,
           })
         }
+        onEditProduct={(prod, variant) => {
+          setCatalogResolver(null);
+          openEditProductModal(prod, variant);
+        }}
+        onCreateNewWithBarcode={() => {
+          setCatalogResolver(null);
+          onAddNewProduct();
+        }}
         onResolve={(sel) => {
           setCatalogResolver(null);
           setSelectedVariantModal({ product: sel.product, variant: sel.variant });

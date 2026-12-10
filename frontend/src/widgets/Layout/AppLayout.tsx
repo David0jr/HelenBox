@@ -161,6 +161,12 @@ export const AppLayout: React.FC = () => {
         variant={detailModalTarget.variant}
         onOpenLabelModal={(prod, variant) => openLabelModal(prod, variant)}
         onOpenRelocateModal={(prod, variant) => openRelocateModal(prod, variant)}
+        onEditProduct={(prod, variant) => {
+          closeDetailModal();
+          navigate('/produtos', {
+            state: { editProductId: prod.id, editVariantId: variant?.id },
+          });
+        }}
         onDeleteProduct={(prod, variant) => {
           if (variant && prod.variants && prod.variants.length > 1) {
             deleteProductVariant(prod.id, variant.id);

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, MapPin, Boxes, Edit2, Trash2, ArrowRightLeft, Barcode } from 'lucide-react';
 import type { Product, ProductVariant, ProductUom } from '../types';
 import { ProductThumb } from './ProductThumb';
@@ -30,6 +31,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const { isMobile } = useViewport();
   const [zoomImage, setZoomImage] = useState<{ url: string; title: string } | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (zoomImage) setZoomImage(null);
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, zoomImage, onClose]);
+
   if (!isOpen || !prod) return null;
 
   const v: ProductVariant = propVariant || prod.variants?.[0] || {
@@ -51,7 +64,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const varImage = v.image_url || prod.image_url;
   const unitSuffix = v.unit_label === 'Pacote' ? 'pct' : v.unit_label === 'Dúzia' ? 'dz' : 'pç';
 
-  return (
+  const modalBody = (
     <>
       <div
         className="modal-overlay"
@@ -64,7 +77,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          zIndex: 1050,
+          zIndex: 2300,
           padding: isMobile ? '0' : '16px',
         }}
       >
@@ -88,15 +101,42 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             textAlign: 'left',
           }}
         >
-          {/* Mobile Fixed Top Bar with modern circular BackButton */}
+          {/* Mobile Fixed Top Bar with modern circular BackButton + 1-tap Editar button */}
           {isMobile && (
-            <div className="hb-mobile-header">
+            <div className="hb-mobile-header" style={{ justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
                 <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />
                 <span style={{ fontSize: '16.5px', fontWeight: 700, letterSpacing: '-0.015em', color: 'var(--text-primary)' }}>
                   Detalhes do Produto
                 </span>
               </div>
+              {onEditProduct && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onEditProduct(prod, v);
+                  }}
+                  style={{
+                    height: '34px',
+                    padding: '0 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'var(--helen-black)',
+                    color: '#FFFFFF',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Edit2 size={13} />
+                  <span>Editar</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -553,7 +593,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             position: 'fixed',
             inset: 0,
             backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            zIndex: 1120,
+            zIndex: 2450,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -610,4 +650,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       )}
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalBody, document.body) : modalBody;
 };
