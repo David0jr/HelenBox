@@ -16,6 +16,12 @@ import type { NavTab } from '../widgets/Sidebar/Sidebar';
 import { audioFeedback, playSuccessSound } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
+import { SharedBarcodeResolverModal } from '../shared/ui/SharedBarcodeResolverModal';
+import {
+  findAllCatalogMatchesByBarcode,
+  type ProductBarcodeMatch,
+} from '../shared/lib/barcodeLookup';
+import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
 
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
@@ -97,6 +103,11 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
   // Camera scanner state
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [cameraFeedback, setCameraFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
+  const [relocateResolver, setRelocateResolver] = useState<{
+    scannedCode: string;
+    matches: ProductBarcodeMatch[];
+    capture?: BarcodeScanCapture | null;
+  } | null>(null);
 
   // Session transfers for crisp Origin -> Destination display
   const [sessionTransfers, setSessionTransfers] = useState<SessionTransfer[]>([]);
@@ -187,35 +198,36 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
   const currentImageUrl = currentSelection?.variant.image_url || currentSelection?.product.image_url;
   const maxStock = Math.max(1, currentSelection?.variant.stock_units || 1);
 
-  const handleCameraDetected = (rawCode: string) => {
+  const handleCameraDetected = (rawCode: string, capture?: BarcodeScanCapture | null) => {
     const clean = rawCode.trim();
     if (!clean) return;
-    const lower = clean.toLowerCase();
 
-    const found = allVariants.find(
-      ({ product, variant }) =>
-        variant.variant_sku.toLowerCase() === lower ||
-        (variant.factory_barcode && variant.factory_barcode.toLowerCase() === lower) ||
-        (variant.box_barcode && variant.box_barcode.toLowerCase() === lower) ||
-        variant.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
-        product.sku_helenbox.toLowerCase() === lower ||
-        product.supplier_code.toLowerCase() === lower
-    );
-
-    if (found) {
-      audioFeedback.playScanSuccess();
-      setSelectedVariantId(found.variant.id);
-      setQty(found.variant.stock_units || 12);
-      setSearchQuery('');
-      setIsSearchOpen(false);
-      setIsCameraOpen(false);
-      setCameraFeedback(null);
+    const matches = findAllCatalogMatchesByBarcode(products, clean);
+    if (matches.length === 0) {
+      audioFeedback.playScanError();
+      setCameraFeedback({ text: `Código "${clean}" não localizado no catálogo.`, type: 'error' });
+      setTimeout(() => setCameraFeedback(null), 3000);
       return;
     }
 
-    audioFeedback.playScanError();
-    setCameraFeedback({ text: `Código "${clean}" não localizado no catálogo.`, type: 'error' });
-    setTimeout(() => setCameraFeedback(null), 3000);
+    audioFeedback.playScanSuccess();
+    setIsCameraOpen(false);
+    setCameraFeedback(null);
+
+    if (matches.length === 1 && (matches[0].isExactVariantMatch || matches[0].matchedVariants.length === 1)) {
+      const targetVar = matches[0].matchedVariants[0];
+      setSelectedVariantId(targetVar.id);
+      setQty(targetVar.stock_units || 12);
+      setSearchQuery('');
+      setIsSearchOpen(false);
+      return;
+    }
+
+    setRelocateResolver({
+      scannedCode: clean,
+      matches,
+      capture: capture ?? null,
+    });
   };
 
   const handleConfirmRelocate = (e: React.FormEvent) => {
@@ -1116,10 +1128,36 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
       <CameraBarcodeScannerModal
         isOpen={isCameraOpen}
         onClose={() => setIsCameraOpen(false)}
-        onDetected={handleCameraDetected}
+        onDetected={(code, capture) => handleCameraDetected(code, capture)}
         mode="lookup"
         subtitle="Ler Produto para Realocar"
         feedback={cameraFeedback}
+        paused={Boolean(relocateResolver)}
+      />
+
+      {/* Seletor Inteligente de EAN Compartilhado / Cores na Realocação */}
+      <SharedBarcodeResolverModal
+        isOpen={Boolean(relocateResolver)}
+        scannedCode={relocateResolver?.scannedCode || ''}
+        matches={relocateResolver?.matches || []}
+        capture={relocateResolver?.capture}
+        mode="relocate"
+        allProducts={products}
+        onLinkAnotherProduct={(prodId, bc, targetType, boxQty) =>
+          appContext.linkBarcodeToProduct(prodId, bc, {
+            applyToAllVariants: true,
+            targetType,
+            boxMultiplier: boxQty,
+          })
+        }
+        onResolve={(sel) => {
+          setRelocateResolver(null);
+          setSelectedVariantId(sel.variant.id);
+          setQty(sel.variant.stock_units || 12);
+          setSearchQuery('');
+          setIsSearchOpen(false);
+        }}
+        onClose={() => setRelocateResolver(null)}
       />
     </div>
   );

@@ -23,6 +23,15 @@ import { UomBadge } from '../shared/ui/Badge';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
+import {
+  SharedBarcodeResolverModal,
+  type ResolvedBarcodeSelection,
+} from '../shared/ui/SharedBarcodeResolverModal';
+import {
+  findAllCatalogMatchesByBarcode,
+  type ProductBarcodeMatch,
+} from '../shared/lib/barcodeLookup';
+import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
 import { useViewport } from '../shared/hooks/useViewport';
 
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -133,6 +142,12 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const [isLookupCameraOpen, setIsLookupCameraOpen] = useState(false);
   const [lookupFeedback, setLookupFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [resolverPrompt, setResolverPrompt] = useState<{
+    mode: 'picking' | 'lookup';
+    scannedCode: string;
+    matches: ProductBarcodeMatch[];
+    capture?: BarcodeScanCapture | null;
+  } | null>(null);
 
   const handleOpenPickingCamera = () => {
     audioFeedback.unlock();
@@ -145,38 +160,38 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     setIsLookupCameraOpen(true);
   };
 
-  // Instant product lookup when scanning any box/barcode without an active order
-  const handleLookupCameraDetected = (rawCode: string) => {
+  // Instant product lookup (with shared EAN + OCR + 2-step model/color support)
+  const handleLookupCameraDetected = (rawCode: string, capture?: BarcodeScanCapture | null) => {
     const clean = rawCode.trim();
     if (!clean) return;
-    const lower = clean.toLowerCase();
 
-    for (const prod of appContext.products) {
-      for (const variant of prod.variants || []) {
-        const isMatch =
-          variant.variant_sku.toLowerCase() === lower ||
-          (variant.factory_barcode && variant.factory_barcode.toLowerCase() === lower) ||
-          (variant.box_barcode && variant.box_barcode.toLowerCase() === lower) ||
-          variant.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
-          prod.sku_helenbox.toLowerCase() === lower ||
-          prod.supplier_code.toLowerCase() === lower;
-
-        if (isMatch) {
-          audioFeedback.playScanSuccess();
-          setIsLookupCameraOpen(false);
-          setLookupFeedback(null);
-          appContext.openDetailModal(prod, variant);
-          return;
-        }
-      }
+    const matches = findAllCatalogMatchesByBarcode(appContext.products, clean);
+    if (matches.length === 0) {
+      audioFeedback.playScanError();
+      setLookupFeedback({
+        text: `Código "${clean}" não encontrado no catálogo HelenBox.`,
+        type: 'error',
+      });
+      setTimeout(() => setLookupFeedback(null), 3200);
+      return;
     }
 
-    audioFeedback.playScanError();
-    setLookupFeedback({
-      text: `Código "${clean}" não encontrado no catálogo HelenBox.`,
-      type: 'error',
+    audioFeedback.playScanSuccess();
+    setIsLookupCameraOpen(false);
+    setLookupFeedback(null);
+
+    if (matches.length === 1 && (matches[0].isExactVariantMatch || matches[0].matchedVariants.length === 1)) {
+      appContext.openDetailModal(matches[0].product, matches[0].matchedVariants[0]);
+      return;
+    }
+
+    // Shared EAN (2+ products like CGJ-3644/CGJ-4002PK or HTJM-1001/1002/1003) OR multi-color polish (RZJY-17 261 cores)
+    setResolverPrompt({
+      mode: 'lookup',
+      scannedCode: clean,
+      matches,
+      capture: capture ?? null,
     });
-    setTimeout(() => setLookupFeedback(null), 3200);
   };
 
   useEffect(() => {
@@ -458,61 +473,72 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     commitScannedOrderItem(opt.orderItemIndex, scannedCode, displayName, scannedMultiplier);
   };
 
-  // Barcode Scanning with Unit (+1) vs Closed Box (+N), Shared Factory EAN Picker & Divergence Validation
-  const handleScan = (codeToScan: string) => {
+  // Handle resolved product/color coming back from SharedBarcodeResolverModal (via OCR or manual 2-step tap)
+  const handleResolverSelection = (sel: ResolvedBarcodeSelection) => {
+    const prompt = resolverPrompt;
+    setResolverPrompt(null);
+    if (!prompt) return;
+
+    if (prompt.mode === 'lookup') {
+      appContext.openDetailModal(sel.product, sel.variant);
+      return;
+    }
+
+    if (!currentOrder) return;
+    const colorSuffix = sel.variant.color_code
+      ? ` ${sel.variant.color_code}`
+      : sel.variant.aroma_flavor
+      ? ` (${sel.variant.aroma_flavor})`
+      : '';
+    const displayName = `${sel.product.name_pt}${colorSuffix}`;
+    const orderIdx = findOrderItemIndexForVariant(currentOrder, sel.variant);
+
+    if (orderIdx === -1) {
+      audioFeedback.playScanError();
+      const preview = buildProductPreview(sel.product, sel.variant);
+      setDivergenceAlert({
+        divergenceType: 'NOT_IN_ORDER',
+        scannedCode: prompt.scannedCode,
+        productName: displayName,
+        productDescription: preview.description,
+        productImage: preview.image,
+        isCatalogMatch: true,
+        scannedUnitKind: sel.unitKind,
+        scannedMultiplier: sel.multiplier,
+        matchingItem: null,
+      });
+      setShowJustificationForm(false);
+      setShowLinkProductForm(false);
+      setCustomJustificationText('');
+      setBarcodeInput('');
+      return;
+    }
+
+    commitScannedOrderItem(orderIdx, prompt.scannedCode, displayName, sel.multiplier);
+  };
+
+  // Barcode Scanning with Hybrid EAN + Label OCR, 2-Step Model/Color Resolver & Divergence Validation
+  const handleScan = (codeToScan: string, capture?: BarcodeScanCapture | null) => {
     if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
     const cleanCode = codeToScan.trim();
     if (!cleanCode) return;
     const lowerCode = cleanCode.toLowerCase();
 
-    // 1. Check if this code is a SHARED factory EAN (unit/bottle OR closed box) across 2+ colors/variants
-    const sharedMatches: SharedBarcodeOption[] = [];
-    let sharedUnitKind: 'UNIT' | 'BOX' = 'UNIT';
-    let sharedMultiplier = 1;
+    // 1. Check ALL catalog matches (supports shared EAN across different SKUs AND multi-color nail polish collections)
+    const catalogMatches = findAllCatalogMatchesByBarcode(appContext.products, cleanCode);
+    const needsDisambiguation =
+      catalogMatches.length >= 2 ||
+      (catalogMatches.length === 1 &&
+        !catalogMatches[0].isExactVariantMatch &&
+        catalogMatches[0].matchedVariants.length >= 2);
 
-    for (const prod of appContext.products) {
-      for (const variant of prod.variants || []) {
-        const matchesUnitEan = Boolean(
-          variant.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode
-        );
-        const matchesBoxEan = Boolean(
-          variant.box_barcode && variant.box_barcode.toLowerCase() === lowerCode
-        );
-        if (matchesUnitEan || matchesBoxEan) {
-          if (matchesBoxEan && !matchesUnitEan) {
-            sharedUnitKind = 'BOX';
-            sharedMultiplier = Math.max(2, variant.units_per_box || 12);
-          }
-          const idx = findOrderItemIndexForVariant(currentOrder, variant);
-          sharedMatches.push({
-            product: prod,
-            variant,
-            orderItemIndex: idx,
-            orderItem: idx >= 0 ? currentOrder.items[idx] : null,
-          });
-        }
-      }
-    }
-
-    if (sharedMatches.length >= 2) {
-      // Sort: items in current order & still pending first -> items in order already checked -> other colors of same family
-      sharedMatches.sort((a, b) => {
-        const score = (opt: SharedBarcodeOption) => {
-          if (opt.orderItem && opt.orderItem.quantity_scanned < opt.orderItem.quantity_ordered) return 0;
-          if (opt.orderItem) return 1;
-          return 2;
-        };
-        return score(a) - score(b);
-      });
-
-      setSharedBarcodePrompt({
+    if (needsDisambiguation) {
+      setResolverPrompt({
+        mode: 'picking',
         scannedCode: cleanCode,
-        familyTitle: sharedMatches[0].product.name_pt,
-        unitKind: sharedUnitKind,
-        multiplier: sharedMultiplier,
-        options: sharedMatches,
+        matches: catalogMatches,
+        capture: capture ?? null,
       });
-      setSharedColorSearch('');
       setBarcodeInput('');
       return;
     }
@@ -1342,11 +1368,30 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         <CameraBarcodeScannerModal
           isOpen={isLookupCameraOpen}
           onClose={() => setIsLookupCameraOpen(false)}
-          onDetected={handleLookupCameraDetected}
+          onDetected={(code, capture) => handleLookupCameraDetected(code, capture)}
           mode="lookup"
           subtitle="Consulta Rápida de Estoque"
           feedback={lookupFeedback}
           onSwitchToManual={() => navigate('/produtos')}
+          paused={Boolean(resolverPrompt)}
+        />
+
+        <SharedBarcodeResolverModal
+          isOpen={Boolean(resolverPrompt && resolverPrompt.mode === 'lookup')}
+          scannedCode={resolverPrompt?.scannedCode || ''}
+          matches={resolverPrompt?.matches || []}
+          capture={resolverPrompt?.capture}
+          mode="lookup"
+          allProducts={appContext.products}
+          onLinkAnotherProduct={(prodId, bc, targetType, boxQty) =>
+            appContext.linkBarcodeToProduct(prodId, bc, {
+              applyToAllVariants: true,
+              targetType,
+              boxMultiplier: boxQty,
+            })
+          }
+          onResolve={handleResolverSelection}
+          onClose={() => setResolverPrompt(null)}
         />
       </div>
     );
@@ -2593,28 +2638,30 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                     Descartar leitura
                   </button>
 
-                  {!divergenceAlert.isCatalogMatch && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        setShowLinkProductForm(true);
-                        setLinkProductSearch('');
-                      }}
-                      style={{
-                        width: '100%',
-                        minHeight: '44px',
-                        borderRadius: '12px',
-                        fontSize: '13px',
-                        fontWeight: 600,
-                        justifyContent: 'center',
-                        gap: '8px',
-                      }}
-                    >
-                      <Link2 size={15} />
-                      <span>Vincular a um produto</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setShowLinkProductForm(true);
+                      setLinkProductSearch('');
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      borderRadius: '12px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      justifyContent: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <Link2 size={15} />
+                    <span>
+                      {divergenceAlert.isCatalogMatch
+                        ? 'Vincular também a outro produto'
+                        : 'Vincular a um produto'}
+                    </span>
+                  </button>
 
                   <button
                     type="button"
@@ -2967,7 +3014,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       <CameraBarcodeScannerModal
         isOpen={isCameraOpen}
         onClose={() => setIsCameraOpen(false)}
-        onDetected={(code) => handleScan(code)}
+        onDetected={(code, capture) => handleScan(code, capture)}
         mode="picking"
         subtitle={
           currentOrder
@@ -2977,7 +3024,26 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         progressCurrent={totalScannedUnits}
         progressTotal={totalOrderedUnits}
         feedback={feedbackMessage}
-        paused={Boolean(sharedBarcodePrompt || divergenceAlert)}
+        paused={Boolean(sharedBarcodePrompt || resolverPrompt || divergenceAlert)}
+      />
+
+      <SharedBarcodeResolverModal
+        isOpen={Boolean(resolverPrompt && resolverPrompt.mode === 'picking')}
+        scannedCode={resolverPrompt?.scannedCode || ''}
+        matches={resolverPrompt?.matches || []}
+        capture={resolverPrompt?.capture}
+        activeOrder={currentOrder}
+        mode="picking"
+        allProducts={appContext.products}
+        onLinkAnotherProduct={(prodId, bc, targetType, boxQty) =>
+          appContext.linkBarcodeToProduct(prodId, bc, {
+            applyToAllVariants: true,
+            targetType,
+            boxMultiplier: boxQty,
+          })
+        }
+        onResolve={handleResolverSelection}
+        onClose={() => setResolverPrompt(null)}
       />
     </div>
   );

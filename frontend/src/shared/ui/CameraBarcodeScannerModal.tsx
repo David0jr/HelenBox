@@ -16,6 +16,10 @@ import {
   prepareZXingModule,
   type ReadInputBarcodeFormat,
 } from 'zxing-wasm/reader';
+import {
+  captureLabelAroundBarcode,
+  type BarcodeScanCapture,
+} from '../lib/labelOcr';
 
 const ZXING_MODULE_OVERRIDES = {
   locateFile: (path: string, prefix: string) =>
@@ -162,7 +166,7 @@ export interface CameraScannerFeedback {
 export interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onDetected: (code: string) => void;
+  onDetected: (code: string, capture?: BarcodeScanCapture | null) => void;
   mode?: 'picking' | 'lookup';
   subtitle?: string;
   progressCurrent?: number;
@@ -282,7 +286,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
   }, []);
 
   const triggerHit = useCallback(
-    (rawCode: string) => {
+    (rawCode: string, capture?: BarcodeScanCapture | null) => {
       const clean = rawCode.trim();
       if (!clean) return;
 
@@ -308,7 +312,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       }
 
       setTimeout(() => setFlashState('idle'), 320);
-      onDetectedRef.current(clean);
+      onDetectedRef.current(clean, capture ?? null);
     },
     []
   );
@@ -547,20 +551,37 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
             const value = hit?.text?.trim();
             if (!value) return;
 
+            const buildCapture = (): BarcodeScanCapture | null => {
+              const pos = hit.position;
+              if (pos && pos.topLeft && pos.topRight && pos.bottomRight && pos.bottomLeft) {
+                const mapPt = (pt: { x: number; y: number }) => ({
+                  x: cropX + (pt.x / targetW) * cropW,
+                  y: cropY + (pt.y / targetH) * cropH,
+                });
+                return captureLabelAroundBarcode(vid, {
+                  topLeft: mapPt(pos.topLeft),
+                  topRight: mapPt(pos.topRight),
+                  bottomRight: mapPt(pos.bottomRight),
+                  bottomLeft: mapPt(pos.bottomLeft),
+                });
+              }
+              return captureLabelAroundBarcode(vid);
+            };
+
             // On single-line passes, accept immediately for checksum-protected formats (EAN/UPC/Code128/QR)
             // and require 2 consecutive hits within 600ms for non-checksum linear formats (Code39/ITF)
             if (isTight && !CHECKSUM_SAFE_FORMATS.has(hit.format)) {
               const now = performance.now();
               if (pendingWeakHitRef.current.code === value && now - pendingWeakHitRef.current.at < 600) {
                 pendingWeakHitRef.current = { code: '', at: 0 };
-                triggerHit(value);
+                triggerHit(value, buildCapture());
               } else {
                 pendingWeakHitRef.current = { code: value, at: now };
               }
               return;
             }
 
-            triggerHit(value);
+            triggerHit(value, buildCapture());
           }
         };
 
@@ -588,9 +609,23 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
               } else {
                 const detected = await nativeDetector.detect(vid);
                 if (!cancelled && !pausedRef.current && detected && detected.length > 0) {
-                  const value = detected[0]?.rawValue;
+                  const firstHit = detected[0] as {
+                    rawValue?: string;
+                    cornerPoints?: Array<{ x: number; y: number }>;
+                  };
+                  const value = firstHit?.rawValue;
                   if (value) {
-                    triggerHit(value);
+                    const cp = firstHit.cornerPoints;
+                    const corners =
+                      cp && cp.length >= 4
+                        ? {
+                            topLeft: cp[0],
+                            topRight: cp[1],
+                            bottomRight: cp[2],
+                            bottomLeft: cp[3],
+                          }
+                        : undefined;
+                    triggerHit(value, captureLabelAroundBarcode(vid, corners));
                   }
                 }
               }

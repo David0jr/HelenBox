@@ -21,7 +21,13 @@ import { BackButton } from '../shared/ui/BackButton';
 import { ProductThumb } from '../shared/ui/ProductThumb';
 import { ProductDetailModal } from '../shared/ui/ProductDetailModal';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
+import { SharedBarcodeResolverModal } from '../shared/ui/SharedBarcodeResolverModal';
 import { PaginationBar } from '../shared/ui/PaginationBar';
+import {
+  findAllCatalogMatchesByBarcode,
+  type ProductBarcodeMatch,
+} from '../shared/lib/barcodeLookup';
+import type { BarcodeScanCapture } from '../shared/lib/labelOcr';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { useNavigate } from 'react-router-dom';
 import { useViewport } from '../shared/hooks/useViewport';
@@ -66,6 +72,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [isScanCameraOpen, setIsScanCameraOpen] = useState(false);
   const [scanCameraFeedback, setScanCameraFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const [variantFilterByProduct, setVariantFilterByProduct] = useState<Record<string, string>>({});
+  const [showAllVariantsByProduct, setShowAllVariantsByProduct] = useState<Record<string, boolean>>({});
+  const [catalogResolver, setCatalogResolver] = useState<{
+    scannedCode: string;
+    matches: ProductBarcodeMatch[];
+    capture?: BarcodeScanCapture | null;
+  } | null>(null);
   const PAGE_SIZE = 10;
 
   useEffect(() => {
@@ -92,49 +105,39 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     setIsScanCameraOpen(true);
   };
 
-  const handleCatalogBarcodeDetected = (rawCode: string) => {
+  const handleCatalogBarcodeDetected = (rawCode: string, capture?: BarcodeScanCapture | null) => {
     const clean = rawCode.trim();
     if (!clean) return;
-    const lower = clean.toLowerCase();
 
-    // Find all matching variants (exact SKU, HelenBox UoM barcode, or shared Chinese factory EAN)
-    const exactMatches: { product: Product & { variants: ProductVariant[] }; variant: ProductVariant }[] = [];
-    for (const prod of products) {
-      for (const v of prod.variants || []) {
-        if (
-          v.variant_sku.toLowerCase() === lower ||
-          (v.factory_barcode && v.factory_barcode.toLowerCase() === lower) ||
-          (v.box_barcode && v.box_barcode.toLowerCase() === lower) ||
-          v.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
-          prod.sku_helenbox.toLowerCase() === lower ||
-          prod.supplier_code.toLowerCase() === lower
-        ) {
-          exactMatches.push({ product: prod, variant: v });
-        }
-      }
-    }
-
-    if (exactMatches.length === 1) {
-      audioFeedback.playScanSuccess();
-      setIsScanCameraOpen(false);
-      setSelectedVariantModal(exactMatches[0]);
+    const matches = findAllCatalogMatchesByBarcode(products, clean);
+    if (matches.length === 0) {
+      audioFeedback.playScanError();
+      setScanCameraFeedback({
+        text: `Código "${clean}" não encontrado no catálogo.`,
+        type: 'error',
+      });
+      setTimeout(() => setScanCameraFeedback(null), 3000);
       return;
     }
 
-    if (exactMatches.length > 1) {
-      audioFeedback.playScanSuccess();
-      setIsScanCameraOpen(false);
-      // Shared factory barcode across multiple colors -> filter catalog immediately to show all variants of that family
-      setFilterText(exactMatches[0].product.supplier_code || exactMatches[0].product.sku_helenbox);
+    audioFeedback.playScanSuccess();
+    setIsScanCameraOpen(false);
+    setScanCameraFeedback(null);
+
+    if (matches.length === 1 && (matches[0].isExactVariantMatch || matches[0].matchedVariants.length === 1)) {
+      setSelectedVariantModal({
+        product: matches[0].product,
+        variant: matches[0].matchedVariants[0],
+      });
       return;
     }
 
-    audioFeedback.playScanError();
-    setScanCameraFeedback({
-      text: `Código "${clean}" não encontrado no catálogo.`,
-      type: 'error',
+    // Shared EAN (e.g. CGJ-3644 vs CGJ-4002PK, HTJM-1001/1002/1003, RZJY-17/24/161) OR multi-color polish
+    setCatalogResolver({
+      scannedCode: clean,
+      matches,
+      capture: capture ?? null,
     });
-    setTimeout(() => setScanCameraFeedback(null), 3000);
   };
 
   useEffect(() => {
@@ -1044,9 +1047,44 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                       )}
                     </div>
 
-                    {isExpanded && prod.variants.length > 1 && (
+                    {isExpanded && prod.variants.length > 1 && (() => {
+                      const qv = (variantFilterByProduct[prod.id] || '').trim().toLowerCase().replace(/^#/, '');
+                      const filteredVars = qv
+                        ? prod.variants.filter(
+                            (v) =>
+                              v.variant_sku.toLowerCase().includes(qv) ||
+                              (v.color_code && v.color_code.toLowerCase().includes(qv)) ||
+                              (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(qv))
+                          )
+                        : prod.variants;
+                      const showAll = Boolean(showAllVariantsByProduct[prod.id]) || Boolean(qv);
+                      const visibleVars = showAll ? filteredVars : filteredVars.slice(0, 24);
+                      return (
                       <div style={{ borderTop: '1px solid var(--border-light)', background: 'var(--bg-surface-hover)' }}>
-                        {prod.variants.map((v) => (
+                        {prod.variants.length > 15 && (
+                          <div style={{ padding: '10px 14px 6px' }} onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="text"
+                              placeholder={`Filtrar cor (1–${prod.variants.length})...`}
+                              value={variantFilterByProduct[prod.id] || ''}
+                              onChange={(e) =>
+                                setVariantFilterByProduct((prev) => ({ ...prev, [prod.id]: e.target.value }))
+                              }
+                              style={{
+                                width: '100%',
+                                height: '36px',
+                                padding: '0 12px',
+                                borderRadius: '8px',
+                                border: '1px solid var(--border-light)',
+                                background: 'var(--bg-card)',
+                                color: 'var(--text-primary)',
+                                fontSize: '16px',
+                                outline: 'none',
+                              }}
+                            />
+                          </div>
+                        )}
+                        {visibleVars.map((v) => (
                           <div
                             key={v.id}
                             onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
@@ -1077,8 +1115,30 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                             </div>
                           </div>
                         ))}
+                        {!showAll && filteredVars.length > 24 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowAllVariantsByProduct((prev) => ({ ...prev, [prod.id]: true }));
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '10px',
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--text-primary)',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Mostrar todas as {filteredVars.length} cores
+                          </button>
+                        )}
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1382,18 +1442,56 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     </div>
 
                     {/* Expanded Variants Sub-list */}
-                    {isExpanded && prod.variants.length > 1 && (
+                    {isExpanded && prod.variants.length > 1 && (() => {
+                      const qv = (variantFilterByProduct[prod.id] || '').trim().toLowerCase().replace(/^#/, '');
+                      const filteredVars = qv
+                        ? prod.variants.filter(
+                            (v) =>
+                              v.variant_sku.toLowerCase().includes(qv) ||
+                              (v.color_code && v.color_code.toLowerCase().includes(qv)) ||
+                              (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(qv))
+                          )
+                        : prod.variants;
+                      const showAll = Boolean(showAllVariantsByProduct[prod.id]) || Boolean(qv);
+                      const visibleVars = showAll ? filteredVars : filteredVars.slice(0, 24);
+                      return (
                       <div
                         style={{
                           background: 'var(--bg-surface-hover)',
                           borderBottom: '1px solid var(--border-light)',
-                          padding: '6px 20px 10px 72px',
+                          padding: '8px 20px 10px 72px',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '4px',
+                          gap: '5px',
                         }}
                       >
-                        {prod.variants.map((v) => {
+                        {prod.variants.length > 15 && (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '4px' }}>
+                            <input
+                              type="text"
+                              placeholder={`Filtrar cor (ex: 221 de ${prod.variants.length} cores)...`}
+                              value={variantFilterByProduct[prod.id] || ''}
+                              onChange={(e) =>
+                                setVariantFilterByProduct((prev) => ({ ...prev, [prod.id]: e.target.value }))
+                              }
+                              style={{
+                                width: '280px',
+                                height: '32px',
+                                padding: '0 10px',
+                                borderRadius: '8px',
+                                border: '1px solid var(--border-light)',
+                                background: 'var(--bg-card)',
+                                color: 'var(--text-primary)',
+                                fontSize: '12.5px',
+                                outline: 'none',
+                              }}
+                            />
+                            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                              {filteredVars.length} cores
+                            </span>
+                          </div>
+                        )}
+                        {visibleVars.map((v) => {
                           const varStock = v.stock_units || 0;
                           return (
                             <div
@@ -1460,8 +1558,31 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                             </div>
                           );
                         })}
+                        {!showAll && filteredVars.length > 24 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowAllVariantsByProduct((prev) => ({ ...prev, [prod.id]: true }))
+                            }
+                            style={{
+                              alignSelf: 'flex-start',
+                              marginTop: '4px',
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-light)',
+                              background: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Mostrar todas as {filteredVars.length} cores
+                          </button>
+                        )}
                       </div>
-                    )}
+                      );
+                    })()}
                   </React.Fragment>
                 );
               })}
@@ -2066,10 +2187,33 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       <CameraBarcodeScannerModal
         isOpen={isScanCameraOpen}
         onClose={() => setIsScanCameraOpen(false)}
-        onDetected={handleCatalogBarcodeDetected}
+        onDetected={(code, capture) => handleCatalogBarcodeDetected(code, capture)}
         mode="lookup"
         subtitle="Buscar Produto pela Câmera"
         feedback={scanCameraFeedback}
+        paused={Boolean(catalogResolver)}
+      />
+
+      {/* Seletor Inteligente de EAN Compartilhado / Cores no Catálogo */}
+      <SharedBarcodeResolverModal
+        isOpen={Boolean(catalogResolver)}
+        scannedCode={catalogResolver?.scannedCode || ''}
+        matches={catalogResolver?.matches || []}
+        capture={catalogResolver?.capture}
+        mode="lookup"
+        allProducts={products}
+        onLinkAnotherProduct={(prodId, bc, targetType, boxQty) =>
+          appContext.linkBarcodeToProduct(prodId, bc, {
+            applyToAllVariants: true,
+            targetType,
+            boxMultiplier: boxQty,
+          })
+        }
+        onResolve={(sel) => {
+          setCatalogResolver(null);
+          setSelectedVariantModal({ product: sel.product, variant: sel.variant });
+        }}
+        onClose={() => setCatalogResolver(null)}
       />
 
       {/* Câmera para Vincular Código de Barras (Frasco ou Caixinha) ao Editar Produto */}

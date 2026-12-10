@@ -108,6 +108,83 @@ const extractVariantColorTag = (label: string, isNailPolish: boolean): string | 
   return undefined;
 };
 
+/**
+ * Extracts declared color count from product names like "(261cores)", "(80 cores)", "(72cores)".
+ * Used to auto-expand nail polish collections that were listed without individual variants in Kyte.
+ */
+const extractDeclaredColorCount = (name: string): number | null => {
+  const match = name.match(/(?:\(|\b)(\d{2,3})\s*cores\b/i);
+  if (!match) return null;
+  const n = parseInt(match[1], 10);
+  if (Number.isFinite(n) && n >= 10 && n <= 400) return n;
+  return null;
+};
+
+const buildNumberedColorVariants = (
+  prodId: string,
+  uniqueProductSku: string,
+  collectionCode: string,
+  colorCount: number,
+  options: {
+    volume: string;
+    factoryBarcode?: string;
+    boxBarcode?: string;
+    packagingInfo?: string;
+    unitsPerBox: number;
+    stockPerColor: number;
+    zone: { warehouse_code: string; floor: string; aisle: string; shelf: string; level: string };
+    imageUrl?: string;
+    usedVariantSkus: Set<string>;
+    usedBarcodes: Set<string>;
+  }
+): ProductVariant[] => {
+  const padLen = colorCount >= 100 ? 3 : 2;
+  const list: ProductVariant[] = [];
+  for (let i = 1; i <= colorCount; i++) {
+    const padded = String(i).padStart(padLen, '0');
+    const vSku = makeUniqueKey(`${uniqueProductSku}-${padded}`, options.usedVariantSkus);
+    const vId = `${prodId}-cor-${padded}`;
+    const unBarcode = makeUniqueKey(`UN-${vSku}`, options.usedBarcodes);
+    const stock = options.stockPerColor;
+    list.push({
+      id: vId,
+      product_id: prodId,
+      variant_sku: vSku,
+      aroma_flavor: `Cor ${padded}`,
+      collection_code: !collectionCode.startsWith('KYTE-') ? collectionCode : undefined,
+      color_code: `#${padded}`,
+      color_name: `Cor ${padded}`,
+      volume: options.volume,
+      factory_barcode: options.factoryBarcode,
+      box_barcode: options.boxBarcode,
+      packaging_info: options.packagingInfo,
+      unit_label: 'Peça',
+      stock_units: stock,
+      boxes_count: stock === 0 ? 0 : Math.max(1, Math.floor(stock / options.unitsPerBox)),
+      units_per_box: options.unitsPerBox,
+      is_mixed_box: false,
+      floor: options.zone.floor,
+      aisle: options.zone.aisle,
+      shelf: options.zone.shelf,
+      level: options.zone.level,
+      warehouse_code: options.zone.warehouse_code,
+      image_url: options.imageUrl,
+      uoms: [
+        {
+          id: `uom-${vId}-un`,
+          variant_id: vId,
+          uom_type: 'UN',
+          description: 'Unidade Padrão',
+          multiplier: 1,
+          barcode: unBarcode,
+          is_default_sale: true,
+        },
+      ],
+    });
+  }
+  return list;
+};
+
 const makeUniqueKey = (base: string, used: Set<string>): string => {
   const clean = base.replace(/[^A-Z0-9#-]/gi, '').replace(/-+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'SKU';
   if (!used.has(clean)) {
@@ -193,6 +270,8 @@ const hydrateKyteProduct = (
     return uoms;
   };
 
+  const declaredColors = isNailPolish ? extractDeclaredColorCount(item.n) : null;
+
   const variants: ProductVariant[] =
     item.v && item.v.length > 0
       ? item.v.map((v, vIdx) => {
@@ -229,6 +308,19 @@ const hydrateKyteProduct = (
             image_url: vImg,
             uoms: buildUniqueUoms(vId, vSku, v.bc),
           };
+        })
+      : declaredColors
+      ? buildNumberedColorVariants(prodId, uniqueProductSku, item.c, declaredColors, {
+          volume: extractedVol,
+          factoryBarcode: item.bc || undefined,
+          boxBarcode: item.bcBox || undefined,
+          packagingInfo: item.d || undefined,
+          unitsPerBox: item.boxQty || pack?.multiplier || 12,
+          stockPerColor: item.out ? 0 : 24,
+          zone,
+          imageUrl: parentImg,
+          usedVariantSkus,
+          usedBarcodes,
         })
       : [
           (() => {
@@ -340,6 +432,51 @@ const hydrateKyteFamilyGroup = (
     `${first.cat} ${first.n}`
   );
   const uniqueProductSku = makeUniqueKey(first.c, usedProductSkus);
+
+  // If this family group is a nail-polish collection declaring e.g. "(261cores)" with no explicit variants,
+  // expand the full numbered color chart (001..261) instead of creating duplicate placeholder rows.
+  const hasExplicitChildVariants = groupItems.some((it) => it.v && it.v.length > 0);
+  const groupDeclaredColors =
+    isNailPolish && !hasExplicitChildVariants
+      ? groupItems.reduce<number | null>((best, it) => {
+          const c = extractDeclaredColorCount(it.n);
+          return c && (!best || c > best) ? c : best;
+        }, null)
+      : null;
+
+  if (groupDeclaredColors) {
+    const sharedBc = groupItems.find((it) => it.bc)?.bc;
+    const sharedBcBox = groupItems.find((it) => it.bcBox)?.bcBox;
+    const sharedBoxQty = groupItems.find((it) => it.boxQty)?.boxQty || 12;
+    const extractedVol = extractVolume(first.n, first.cat);
+    const expandedVariants = buildNumberedColorVariants(prodId, uniqueProductSku, first.c, groupDeclaredColors, {
+      volume: extractedVol,
+      factoryBarcode: sharedBc || undefined,
+      boxBarcode: sharedBcBox || undefined,
+      packagingInfo: first.d || undefined,
+      unitsPerBox: sharedBoxQty,
+      stockPerColor: groupItems.every((it) => it.out) ? 0 : 24,
+      zone,
+      imageUrl: parentImg,
+      usedVariantSkus,
+      usedBarcodes,
+    });
+    const totalUnits = expandedVariants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
+    return {
+      id: prodId,
+      sku_helenbox: uniqueProductSku,
+      supplier_code: first.c,
+      name_pt: deriveGroupParentName(groupItems),
+      brand: 'Helen Color',
+      category: first.cat,
+      has_expiry: hasExpiry,
+      image_url: parentImg,
+      total_stock_units: totalUnits,
+      variants_count: expandedVariants.length,
+      location_summary: zone.summary,
+      variants: expandedVariants,
+    };
+  }
 
   const variants: ProductVariant[] = [];
 
