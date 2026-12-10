@@ -17,12 +17,14 @@ import {
   type ReadInputBarcodeFormat,
 } from 'zxing-wasm/reader';
 
-// Configure ZXing-C++ WebAssembly binary to load locally from /wasm/zxing_reader.wasm (fast, zero external CDN dependency)
+const ZXING_MODULE_OVERRIDES = {
+  locateFile: (path: string, prefix: string) =>
+    path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
+};
+
+// Configure ZXing-C++ WebAssembly binary once using a stable overrides reference
 prepareZXingModule({
-  overrides: {
-    locateFile: (path: string, prefix: string) =>
-      path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
-  },
+  overrides: ZXING_MODULE_OVERRIDES,
 });
 
 const CHECKSUM_SAFE_FORMATS = new Set([
@@ -253,6 +255,15 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    isBusyRef.current = false;
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      } catch {
+        // ignore
+      }
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => {
         try {
@@ -310,6 +321,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     }
 
     let cancelled = false;
+    isBusyRef.current = false;
     setCameraState('initializing');
     setErrorMsg('');
     setLastReadCode('');
@@ -324,14 +336,69 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       }
     }, 4500);
 
-    // Pre-warm ZXing-C++ WASM immediately in parallel with camera startup
+    // Pre-warm ZXing-C++ WASM once using stable overrides reference (never purges cached module)
     prepareZXingModule({
-      overrides: {
-        locateFile: (path: string, prefix: string) =>
-          path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
-      },
+      overrides: ZXING_MODULE_OVERRIDES,
       fireImmediately: true,
     }).catch(() => {});
+
+    // Auto-recover camera on iOS Safari / PWA after returning from background or app switch
+    const handleVisibilityChange = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const track = trackRef.current;
+      if (!track || track.readyState === 'ended') {
+        setRetryCount((c) => c + 1);
+      } else if (videoRef.current && videoRef.current.paused) {
+        videoRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const requestCameraStream = async (): Promise<MediaStream> => {
+      const constraintProfiles: MediaStreamConstraints[] = [
+        {
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+        },
+        {
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        },
+        {
+          audio: false,
+          video: { facingMode: 'environment' },
+        },
+        {
+          audio: false,
+          video: true,
+        },
+      ];
+
+      let lastErr: unknown = null;
+      for (const constraints of constraintProfiles) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+          lastErr = err;
+          // Permission denied or hardware missing -> do not keep retrying weaker constraints
+          if (
+            err instanceof Error &&
+            (err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.name === 'NotFoundError')
+          ) {
+            throw err;
+          }
+        }
+      }
+      throw lastErr || new Error('Camera unavailable');
+    };
 
     const init = async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -343,15 +410,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            frameRate: { ideal: 30 },
-          },
-        });
+        const stream = await requestCameraStream();
 
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -362,43 +421,49 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
         const track = stream.getVideoTracks()[0];
         trackRef.current = track || null;
 
-        // Apply continuous autofocus & detect torch/zoom capabilities
-        if (track && typeof track.getCapabilities === 'function') {
-          const caps = track.getCapabilities() as MediaTrackCapabilities & {
-            torch?: boolean;
-            zoom?: { min: number; max: number; step?: number };
-            focusMode?: string[];
-          };
-
-          if (caps.torch) {
-            setTorchSupported(true);
-          }
-
-          if (caps.zoom && caps.zoom.max > caps.zoom.min) {
-            setZoomRange({ min: caps.zoom.min, max: caps.zoom.max });
-            setZoomLevel(Math.max(caps.zoom.min, 1));
-          }
-
-          if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-            try {
-              await track.applyConstraints({
-                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-              });
-            } catch {
-              // ignore unsupported constraint
-            }
-          }
-        }
-
+        // Attach & start video FIRST before optional track capabilities (prevents iOS Safari stall)
         const video = videoRef.current;
         if (!video) return;
 
-        video.srcObject = stream;
+        video.muted = true;
+        video.playsInline = true;
         video.setAttribute('playsinline', 'true');
+        video.setAttribute('muted', 'true');
+        video.srcObject = stream;
         await video.play();
 
         if (cancelled) return;
         setCameraState('active');
+
+        // Apply continuous autofocus & detect torch/zoom capabilities non-blocking after video is live
+        if (track && typeof track.getCapabilities === 'function') {
+          try {
+            const caps = track.getCapabilities() as MediaTrackCapabilities & {
+              torch?: boolean;
+              zoom?: { min: number; max: number; step?: number };
+              focusMode?: string[];
+            };
+
+            if (caps.torch) {
+              setTorchSupported(true);
+            }
+
+            if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+              setZoomRange({ min: caps.zoom.min, max: caps.zoom.max });
+              setZoomLevel(Math.max(caps.zoom.min, 1));
+            }
+
+            if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+              track
+                .applyConstraints({
+                  advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+                })
+                .catch(() => {});
+            }
+          } catch {
+            // ignore unsupported capability inspection
+          }
+        }
 
         // Engine 1: Native Hardware BarcodeDetector (Android Chrome -> <15ms latency)
         let nativeDetector: NativeBarcodeDetector | null = null;
@@ -552,10 +617,15 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       } catch (err) {
         if (cancelled) return;
         setCameraState('error');
+        const errName = err instanceof Error ? err.name : '';
         const msg =
-          err instanceof Error && err.name === 'NotAllowedError'
+          errName === 'NotAllowedError' || errName === 'SecurityError'
             ? 'Permissão de câmera negada. Libere o acesso à câmera nas configurações do navegador e tente novamente.'
-            : 'Não foi possível abrir a câmera traseira neste dispositivo.';
+            : errName === 'NotFoundError'
+            ? 'Nenhuma câmera encontrada neste dispositivo.'
+            : errName === 'NotReadableError'
+            ? 'A câmera está em uso por outro aplicativo. Feche o outro app e tente novamente.'
+            : `Não foi possível abrir a câmera neste dispositivo${errName ? ` (${errName})` : ''}.`;
         setErrorMsg(msg);
       }
     };
@@ -565,6 +635,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     return () => {
       cancelled = true;
       window.clearTimeout(glareHintTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       stopCamera();
     };
   }, [isOpen, retryCount, stopCamera, triggerHit]);
