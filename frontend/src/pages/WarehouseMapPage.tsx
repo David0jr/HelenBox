@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -108,19 +108,26 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
   const [productSearch, setProductSearch] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Dropdown menus (`...`)
+  // Dropdown menus (`...`) — fecha ao clicar fora ou apertar Esc
   const [openMenu, setOpenMenu] = useState<'warehouse' | 'floor' | 'aisle' | null>(null);
-  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!openMenu) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element) || !target.closest('[data-hb-menu="true"]')) {
         setOpenMenu(null);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [openMenu]);
 
   const activeAisle = useMemo(() => {
@@ -536,7 +543,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             </div>
 
             {/* Menu discreto (...) da Rua */}
-            <div style={{ position: 'relative' }}>
+            <div data-hb-menu="true" style={{ position: 'relative' }}>
               <button
                 type="button"
                 className="hb-icon-btn"
@@ -896,7 +903,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
   };
 
   return (
-    <div ref={menuContainerRef} style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px' }}>
       {/* BARRA SUPERIOR: GALPÕES + AÇÕES PRINCIPAIS */}
       <div
         style={{
@@ -988,7 +995,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
           </button>
 
           {/* Menu (...) do Galpão */}
-          <div style={{ position: 'relative', flexShrink: 0 }}>
+          <div data-hb-menu="true" style={{ position: 'relative', flexShrink: 0 }}>
             <button
               type="button"
               className="hb-icon-btn"
@@ -1196,7 +1203,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
         </div>
 
         {/* Menu discreto do Piso ativo (Editar / Excluir Piso) */}
-        <div style={{ position: 'relative', flexShrink: 0, paddingBottom: '4px' }}>
+        <div data-hb-menu="true" style={{ position: 'relative', flexShrink: 0, paddingBottom: '4px' }}>
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'floor' ? null : 'floor')}
