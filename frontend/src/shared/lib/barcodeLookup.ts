@@ -122,9 +122,14 @@ export function extractColorNumber(variant: ProductVariant): number | null {
 }
 
 export function formatVariantShortLabel(variant: ProductVariant): string {
+  // Preserve explicit letter/kit Kyte labels verbatim (e.g. "A", "B", "K-1", "B-7# renda", "kit A(1#/2#/3#)")
+  const rawName = (variant.color_name || variant.aroma_flavor || '').trim();
+  if (rawName && /[A-Za-z]/.test(rawName) && !/^cor\s+\d+$/i.test(rawName)) {
+    return rawName;
+  }
   const num = extractColorNumber(variant);
   if (num !== null) {
     return `#${String(num).padStart(variant.color_code && variant.color_code.length >= 4 ? 3 : 2, '0')}`;
   }
-  return variant.color_code || variant.aroma_flavor || variant.color_tone || variant.variant_sku;
+  return rawName || variant.color_code || variant.color_tone || variant.variant_sku;
 }

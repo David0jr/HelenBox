@@ -239,7 +239,7 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
     });
   }, [matches, productQuery, activeOrder]);
 
-  // Step 2 variants (colors) sorted numerically when numbered
+  // Step 2 variants (colors/letters/kits) sorted naturally: letters A..Z first, then numbered colors 1..261
   const step2Variants = useMemo(() => {
     if (!selectedMatch) return [];
     const list =
@@ -248,10 +248,17 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
         : selectedMatch.product.variants;
 
     const sorted = [...list].sort((a, b) => {
+      const la = formatVariantShortLabel(a);
+      const lb = formatVariantShortLabel(b);
+      const aIsLetter = /^[A-Za-z]/.test(la);
+      const bIsLetter = /^[A-Za-z]/.test(lb);
+      if (aIsLetter && !bIsLetter) return -1;
+      if (!aIsLetter && bIsLetter) return 1;
+      if (aIsLetter && bIsLetter) return la.localeCompare(lb, 'pt-BR', { numeric: true });
       const na = extractColorNumber(a);
       const nb = extractColorNumber(b);
       if (na !== null && nb !== null) return na - nb;
-      return a.variant_sku.localeCompare(b.variant_sku, 'pt-BR');
+      return la.localeCompare(lb, 'pt-BR', { numeric: true });
     });
 
     const q = colorQuery.trim().toLowerCase().replace(/^#/, '');
@@ -259,6 +266,8 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
 
     const numericQ = /^\d+$/.test(q) ? parseInt(q, 10) : null;
     return sorted.filter((v) => {
+      const shortLbl = formatVariantShortLabel(v).toLowerCase();
+      if (shortLbl.includes(q)) return true;
       const num = extractColorNumber(v);
       if (numericQ !== null && num !== null) {
         return num === numericQ || String(num).startsWith(q) || String(num).padStart(3, '0').includes(q);
@@ -272,11 +281,16 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
     });
   }, [selectedMatch, colorQuery]);
 
-  // Check if Step 2 is a numbered color grid (e.g. RZJY-17 001..261)
-  const isNumberedColorGrid = useMemo(() => {
+  // Use compact chip grid when variants are short color numbers (#001..#261) OR short letters/codes (A, B, C, K-1)
+  const hasLetterVariants = useMemo(
+    () => step2Variants.some((v) => /^[A-Za-z]/.test(formatVariantShortLabel(v))),
+    [step2Variants]
+  );
+
+  const isCompactChipGrid = useMemo(() => {
     if (step2Variants.length < 4) return false;
-    const numericCount = step2Variants.filter((v) => extractColorNumber(v) !== null).length;
-    return numericCount >= Math.floor(step2Variants.length * 0.7);
+    const shortCount = step2Variants.filter((v) => formatVariantShortLabel(v).length <= 10).length;
+    return shortCount >= Math.floor(step2Variants.length * 0.7);
   }, [step2Variants]);
 
   // Variants of selectedMatch that belong to the active picking order
@@ -881,11 +895,13 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                 <input
                   ref={colorInputRef}
                   type="text"
-                  inputMode={isNumberedColorGrid ? 'numeric' : 'text'}
+                  inputMode={isCompactChipGrid && !hasLetterVariants ? 'numeric' : 'text'}
                   placeholder={
-                    isNumberedColorGrid
+                    hasLetterVariants
+                      ? 'Digite a letra, kit ou nº da cor (ex: A, B, K-1, 12)...'
+                      : isCompactChipGrid
                       ? `Digite o nº da cor (1 a ${selectedMatch.product.variants.length})...`
-                      : 'Buscar cor ou variação...'
+                      : 'Buscar cor, letra ou kit...'
                   }
                   value={colorQuery}
                   onChange={(e) => setColorQuery(e.target.value)}
@@ -977,11 +993,13 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                   <Package size={22} style={{ margin: '0 auto 6px', opacity: 0.4 }} />
                   Nenhuma cor encontrada para "{colorQuery}".
                 </div>
-              ) : isNumberedColorGrid ? (
+              ) : isCompactChipGrid ? (
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(66px, 1fr))',
+                    gridTemplateColumns: hasLetterVariants
+                      ? 'repeat(auto-fill, minmax(76px, 1fr))'
+                      : 'repeat(auto-fill, minmax(66px, 1fr))',
                     gap: '7px',
                   }}
                 >
@@ -994,12 +1012,13 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                         type="button"
                         onClick={() => handlePickVariant(v)}
                         style={{
-                          height: '44px',
+                          minHeight: '44px',
+                          padding: '4px 6px',
                           borderRadius: '10px',
                           border: '1px solid var(--border-light)',
                           background: 'var(--bg-card)',
                           color: out ? 'var(--text-muted)' : 'var(--text-primary)',
-                          fontSize: '13px',
+                          fontSize: label.length > 6 ? '11.5px' : '13px',
                           fontWeight: 700,
                           fontFamily: 'var(--font-mono)',
                           cursor: 'pointer',
@@ -1010,7 +1029,9 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
                           opacity: out ? 0.55 : 1,
                         }}
                       >
-                        <span>{label}</span>
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                          {label}
+                        </span>
                       </button>
                     );
                   })}

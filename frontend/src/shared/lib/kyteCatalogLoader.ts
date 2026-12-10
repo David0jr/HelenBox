@@ -289,6 +289,7 @@ const hydrateKyteProduct = (
             product_id: prodId,
             variant_sku: vSku,
             aroma_flavor: v.lbl,
+            color_name: v.lbl.trim(),
             collection_code: isNailPolish && !item.c.startsWith('KYTE-') ? item.c : undefined,
             color_code: colorTag,
             volume: vVol,
@@ -479,8 +480,15 @@ const hydrateKyteFamilyGroup = (
   }
 
   const variants: ProductVariant[] = [];
+  const seenExplicitLabels = new Set<string>();
 
   groupItems.forEach((item, childIdx) => {
+    // If another sibling in the same family already lists explicit Kyte variants (e.g. Unidade with 41 colors
+    // vs Caixa c/ 12 with v: 0), skip the redundant v: 0 placeholder row so only real Kyte variations appear.
+    if (hasExplicitChildVariants && (!item.v || item.v.length === 0)) {
+      return;
+    }
+
     const childImg = resolveKyteImage(item.img) || parentImg;
     const pack = inferPackInfo(item.d);
     const extractedVol = extractVolume(item.n, item.cat);
@@ -517,19 +525,25 @@ const hydrateKyteFamilyGroup = (
 
     if (item.v && item.v.length > 0) {
       item.v.forEach((v, vIdx) => {
-        const colorTag = extractVariantColorTag(v.lbl, isNailPolish) || item.tag;
-        const cleanSuffix = colorTag ? colorTag.replace('#', '') : `V${childIdx + 1}-${vIdx + 1}`;
+        const cleanLbl = v.lbl.trim();
+        const dedupKey = cleanLbl.toLowerCase();
+        if (seenExplicitLabels.has(dedupKey)) return;
+        seenExplicitLabels.add(dedupKey);
+
+        const colorTag = extractVariantColorTag(cleanLbl, isNailPolish) || item.tag;
+        const cleanSuffix = colorTag ? colorTag.replace('#', '') : cleanLbl.replace(/[^A-Za-z0-9-]/g, '') || `V${childIdx + 1}-${vIdx + 1}`;
         const candidateSku = v.c || `${uniqueProductSku}-${cleanSuffix}`;
         const vSku = makeUniqueKey(candidateSku, usedVariantSkus);
         const vId = `kyte-var-${v.id}`;
         const vStock = v.out || item.out ? 0 : basePerVar;
-        const vVol = extractVolume(v.lbl, '') !== 'Peça' ? extractVolume(v.lbl, '') : extractedVol;
+        const vVol = extractVolume(cleanLbl, '') !== 'Peça' ? extractVolume(cleanLbl, '') : extractedVol;
 
         variants.push({
           id: vId,
           product_id: prodId,
           variant_sku: vSku,
-          aroma_flavor: `${v.lbl} — ${item.n}`,
+          aroma_flavor: cleanLbl,
+          color_name: cleanLbl,
           collection_code: !first.c.startsWith('KYTE-') ? first.c : undefined,
           color_code: colorTag,
           volume: vVol,
