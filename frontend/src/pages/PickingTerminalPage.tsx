@@ -38,6 +38,9 @@ interface ActiveDivergenceAlert {
   divergenceType: 'NOT_IN_ORDER' | 'QUANTITY_EXCEEDED';
   scannedCode: string;
   productName: string;
+  productDescription?: string;
+  productImage?: string;
+  isCatalogMatch: boolean;
   matchingItem: OrderItem | null;
 }
 
@@ -251,6 +254,28 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     }
   };
 
+  // Build concise 1-line description + thumbnail for any catalog product/variant
+  const buildProductPreview = (
+    product?: (Product & { variants: ProductVariant[] }) | null,
+    variant?: ProductVariant | null
+  ): { name: string; description?: string; image?: string } => {
+    if (!product) return { name: '' };
+    const variantLabel = variant?.aroma_flavor || variant?.color_name || variant?.color_code || '';
+    const descParts: string[] = [];
+    if (product.category) descParts.push(product.category);
+    if (variantLabel && !product.name_pt.toLowerCase().includes(variantLabel.toLowerCase())) {
+      descParts.push(variantLabel);
+    }
+    if (variant?.volume && variant.volume !== 'Peça' && !product.name_pt.toLowerCase().includes(variant.volume.toLowerCase())) {
+      descParts.push(variant.volume);
+    }
+    return {
+      name: product.name_pt,
+      description: descParts.length > 0 ? descParts.join(' · ') : undefined,
+      image: variant?.image_url || product.image_url,
+    };
+  };
+
   // Core confirmation for a matched item (used by direct scan AND after choosing color on shared EAN)
   const commitScannedOrderItem = (
     matchingItemIndex: number,
@@ -263,10 +288,30 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     // DIVERGÊNCIA REGRA 2: PRODUTO A MAIS (QUANTIDADE EXCEDIDA)
     if (targetItem.quantity_scanned >= targetItem.quantity_ordered) {
       audioFeedback.playScanError();
+
+      const matchedProd = appContext.products.find((p) =>
+        p.variants?.some(
+          (v) => v.id === targetItem.variant_id || v.variant_sku.toLowerCase() === targetItem.variant_sku.toLowerCase()
+        )
+      );
+      const matchedVar = matchedProd?.variants?.find(
+        (v) => v.id === targetItem.variant_id || v.variant_sku.toLowerCase() === targetItem.variant_sku.toLowerCase()
+      );
+      const preview = buildProductPreview(matchedProd, matchedVar);
+      const fallbackDescParts = [
+        targetItem.collection_code && targetItem.color_code
+          ? `${targetItem.collection_code} ${targetItem.color_code}`
+          : targetItem.color_code || '',
+        targetItem.uom_type || '',
+      ].filter(Boolean);
+
       setDivergenceAlert({
         divergenceType: 'QUANTITY_EXCEEDED',
         scannedCode: cleanCode,
-        productName: customLabel || targetItem.product_name,
+        productName: customLabel || preview.name || targetItem.product_name,
+        productDescription: preview.description || (fallbackDescParts.length > 0 ? fallbackDescParts.join(' · ') : undefined),
+        productImage: preview.image,
+        isCatalogMatch: true,
         matchingItem: targetItem,
       });
       setShowJustificationForm(false);
@@ -338,10 +383,14 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     if (opt.orderItemIndex === -1) {
       // Operadora clicou numa cor da mesma família que NÃO está neste pedido -> alerta de divergência!
       audioFeedback.playScanError();
+      const preview = buildProductPreview(opt.product, opt.variant);
       setDivergenceAlert({
         divergenceType: 'NOT_IN_ORDER',
         scannedCode,
-        productName: displayName,
+        productName: preview.name || displayName,
+        productDescription: preview.description || variantLabel,
+        productImage: preview.image,
+        isCatalogMatch: true,
         matchingItem: null,
       });
       setShowJustificationForm(false);
@@ -424,29 +473,56 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     if (matchingItemIndex === -1) {
       audioFeedback.playScanError();
 
-      // Find real product name in catalog if possible
-      let detectedName = `Código [${cleanCode}]`;
+      // Find real product (name, 1-line description & thumbnail) in catalog if registered
+      let foundProduct: (Product & { variants: ProductVariant[] }) | null = null;
+      let foundVariant: ProductVariant | null = null;
+
       for (const p of appContext.products) {
-        if (p.sku_helenbox && lowerCode.includes(p.sku_helenbox.toLowerCase())) {
-          detectedName = p.name_pt;
-          break;
-        }
         for (const v of p.variants || []) {
           if (
-            (v.variant_sku && (lowerCode.includes(v.variant_sku.toLowerCase()) || v.variant_sku.toLowerCase() === lowerCode)) ||
             (v.factory_barcode && v.factory_barcode.toLowerCase() === lowerCode) ||
-            v.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode)
+            v.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode) ||
+            (v.variant_sku && v.variant_sku.toLowerCase() === lowerCode)
           ) {
-            detectedName = `${p.name_pt} (${v.color_name || v.aroma_flavor || v.variant_sku})`;
+            foundProduct = p;
+            foundVariant = v;
             break;
           }
         }
+        if (foundProduct) break;
       }
+
+      if (!foundProduct) {
+        for (const p of appContext.products) {
+          if (
+            (p.sku_helenbox && (p.sku_helenbox.toLowerCase() === lowerCode || lowerCode.includes(p.sku_helenbox.toLowerCase()))) ||
+            (p.supplier_code && p.supplier_code.toLowerCase() === lowerCode)
+          ) {
+            foundProduct = p;
+            foundVariant = p.variants?.[0] || null;
+            break;
+          }
+          for (const v of p.variants || []) {
+            if (v.variant_sku && lowerCode.includes(v.variant_sku.toLowerCase())) {
+              foundProduct = p;
+              foundVariant = v;
+              break;
+            }
+          }
+          if (foundProduct) break;
+        }
+      }
+
+      const preview = buildProductPreview(foundProduct, foundVariant);
+      const isCatalogMatch = Boolean(foundProduct);
 
       setDivergenceAlert({
         divergenceType: 'NOT_IN_ORDER',
         scannedCode: cleanCode,
-        productName: detectedName,
+        productName: isCatalogMatch ? preview.name : 'Código não cadastrado no catálogo',
+        productDescription: isCatalogMatch ? preview.description : undefined,
+        productImage: isCatalogMatch ? preview.image : undefined,
+        isCatalogMatch,
         matchingItem: null,
       });
       setShowJustificationForm(false);
@@ -1763,7 +1839,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                 </button>
               </div>
 
-              {/* Neutral Summary Card */}
+              {/* Neutral Summary Card with Product Thumbnail & Description */}
               <div
                 style={{
                   background: 'var(--bg-surface-hover)',
@@ -1772,26 +1848,93 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                   padding: '14px 16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '6px',
+                  gap: '10px',
                 }}
               >
-                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.35 }}>
-                  {divergenceAlert.productName}
-                </div>
-
-                <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                  {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
-                    <>Código {divergenceAlert.scannedCode} não pertence a este pedido.</>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  {divergenceAlert.productImage ? (
+                    <img
+                      src={divergenceAlert.productImage}
+                      alt={divergenceAlert.productName}
+                      style={{
+                        width: '54px',
+                        height: '54px',
+                        borderRadius: '10px',
+                        objectFit: 'cover',
+                        border: '1px solid var(--border-light)',
+                        background: 'var(--bg-card)',
+                        flexShrink: 0,
+                      }}
+                    />
                   ) : (
-                    <>
-                      Quantidade solicitada já atingida ({divergenceAlert.matchingItem?.quantity_ordered}{' '}
-                      {divergenceAlert.matchingItem?.quantity_ordered === 1 ? 'unidade' : 'unidades'}).
-                    </>
+                    <div
+                      style={{
+                        width: '54px',
+                        height: '54px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-light)',
+                        background: 'var(--bg-card)',
+                        color: 'var(--text-muted)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Barcode size={20} />
+                    </div>
                   )}
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: '14px',
+                        fontWeight: 600,
+                        color: 'var(--text-primary)',
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {divergenceAlert.productName}
+                    </div>
+
+                    {divergenceAlert.productDescription && (
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          color: 'var(--text-secondary)',
+                          lineHeight: 1.35,
+                        }}
+                      >
+                        {divergenceAlert.productDescription}
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.4, marginTop: '2px' }}>
+                      {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
+                        divergenceAlert.isCatalogMatch ? (
+                          <>Não pertence a este pedido · Cód. {divergenceAlert.scannedCode}</>
+                        ) : (
+                          <>Cód. {divergenceAlert.scannedCode} não localizado no catálogo nem no pedido.</>
+                        )
+                      ) : (
+                        <>
+                          Quantidade solicitada já atingida ({divergenceAlert.matchingItem?.quantity_ordered}{' '}
+                          {divergenceAlert.matchingItem?.quantity_ordered === 1 ? 'unidade' : 'unidades'}).
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {currentOrder && (
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: 'var(--text-muted)',
+                      paddingTop: '8px',
+                      borderTop: '1px solid var(--border-light)',
+                    }}
+                  >
                     {currentOrder.order_number} · {currentOrder.customer_name}
                   </div>
                 )}

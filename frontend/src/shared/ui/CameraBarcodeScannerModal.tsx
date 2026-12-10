@@ -12,10 +12,10 @@ import {
   Keyboard,
 } from 'lucide-react';
 import {
-  BarcodeDetector as WasmBarcodeDetector,
+  readBarcodes,
   prepareZXingModule,
-  type BarcodeFormat as WasmBarcodeFormat,
-} from 'barcode-detector/ponyfill';
+  type ReadInputBarcodeFormat,
+} from 'zxing-wasm/reader';
 
 // Configure ZXing-C++ WebAssembly binary to load locally from /wasm/zxing_reader.wasm (fast, zero external CDN dependency)
 prepareZXingModule({
@@ -24,6 +24,71 @@ prepareZXingModule({
       path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
   },
 });
+
+const CHECKSUM_SAFE_FORMATS = new Set([
+  'EAN-13',
+  'EAN-8',
+  'UPC-A',
+  'UPC-E',
+  'Code128',
+  'QRCode',
+]);
+
+// Fast in-place anti-glare contrast normalization for glossy/reflective cosmetic bottles
+const enhanceAntiGlareInPlace = (imgData: ImageData): void => {
+  const data = imgData.data;
+  const len = data.length;
+  const hist = new Uint32Array(256);
+  let sampleCount = 0;
+
+  // Sample every 4th pixel for <1ms histogram build
+  for (let i = 0; i < len; i += 16) {
+    const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+    hist[luma]++;
+    sampleCount++;
+  }
+
+  if (sampleCount === 0) return;
+
+  // Find 4th and 94th percentile luma to stretch washed-out gray bars under specular glare
+  const lowTarget = Math.floor(sampleCount * 0.04);
+  const highTarget = Math.floor(sampleCount * 0.94);
+  let acc = 0;
+  let lo = 0;
+  let hi = 255;
+
+  for (let b = 0; b < 256; b++) {
+    acc += hist[b];
+    if (acc >= lowTarget) {
+      lo = b;
+      break;
+    }
+  }
+  acc = 0;
+  for (let b = 0; b < 256; b++) {
+    acc += hist[b];
+    if (acc >= highTarget) {
+      hi = b;
+      break;
+    }
+  }
+
+  const range = Math.max(24, hi - lo);
+  // Precompute 256-entry LUT with gamma darkening (1.28) to pull gray bars out of glossy reflection
+  const lut = new Uint8ClampedArray(256);
+  for (let b = 0; b < 256; b++) {
+    const norm = Math.max(0, Math.min(1, (b - lo) / range));
+    lut[b] = Math.round(Math.pow(norm, 1.28) * 255);
+  }
+
+  for (let i = 0; i < len; i += 4) {
+    const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+    const v = lut[luma];
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+  }
+};
 
 export interface CameraScannerFeedback {
   text: string;
@@ -52,7 +117,7 @@ interface NativeBarcodeDetectorCtor {
   getSupportedFormats?: () => Promise<string[]>;
 }
 
-const TARGET_FORMATS: WasmBarcodeFormat[] = [
+const TARGET_FORMATS_NATIVE = [
   'ean_13',
   'ean_8',
   'code_128',
@@ -61,6 +126,17 @@ const TARGET_FORMATS: WasmBarcodeFormat[] = [
   'upc_e',
   'itf',
   'qr_code',
+];
+
+const TARGET_FORMATS_ZXING: ReadInputBarcodeFormat[] = [
+  'EAN-13',
+  'EAN-8',
+  'Code128',
+  'Code39',
+  'UPC-A',
+  'UPC-E',
+  'ITF',
+  'QRCode',
 ];
 
 export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps> = ({
@@ -97,6 +173,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
   const [flashState, setFlashState] = useState<'idle' | 'hit' | 'error'>('idle');
   const [lastReadCode, setLastReadCode] = useState<string>('');
   const [retryCount, setRetryCount] = useState(0);
+  const [showGlareHint, setShowGlareHint] = useState(false);
+  const pendingWeakHitRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
 
   // Sync viewfinder flash when parent reports an error/warning feedback
   useEffect(() => {
@@ -144,6 +222,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
 
       lastScanRef.current = { code: clean, at: now };
       setLastReadCode(clean);
+      setShowGlareHint(false);
       setFlashState('hit');
 
       // Haptic pulse on Android phones
@@ -172,7 +251,25 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     setCameraState('initializing');
     setErrorMsg('');
     setLastReadCode('');
+    setShowGlareHint(false);
     lastScanRef.current = { code: '', at: 0 };
+    pendingWeakHitRef.current = { code: '', at: 0 };
+
+    // Show subtle anti-glare tip if user tries scanning a glossy bottle for >4.5s without hit
+    const glareHintTimer = window.setTimeout(() => {
+      if (!cancelled && !lastScanRef.current.code) {
+        setShowGlareHint(true);
+      }
+    }, 4500);
+
+    // Pre-warm ZXing-C++ WASM immediately in parallel with camera startup
+    prepareZXingModule({
+      overrides: {
+        locateFile: (path: string, prefix: string) =>
+          path.endsWith('.wasm') ? '/wasm/zxing_reader.wasm' : prefix + path,
+      },
+      fireImmediately: true,
+    }).catch(() => {});
 
     const init = async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -249,8 +346,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           try {
             const supported = DetectorCtor.getSupportedFormats
               ? await DetectorCtor.getSupportedFormats()
-              : TARGET_FORMATS;
-            const usable = TARGET_FORMATS.filter((f) => supported.includes(f));
+              : TARGET_FORMATS_NATIVE;
+            const usable = TARGET_FORMATS_NATIVE.filter((f) => supported.includes(f));
             if (usable.length > 0) {
               nativeDetector = new DetectorCtor({ formats: usable });
             }
@@ -259,18 +356,83 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           }
         }
 
-        // Engine 2: ZXing-C++ WebAssembly BarcodeDetector (iPhone Safari / iPad / Desktop -> ~15-25ms, multi-angle 1D/2D)
-        let wasmDetector: WasmBarcodeDetector | null = null;
-        if (!nativeDetector) {
-          wasmDetector = new WasmBarcodeDetector({ formats: TARGET_FORMATS });
-          if (!canvasRef.current) {
-            canvasRef.current = document.createElement('canvas');
-          }
+        if (!canvasRef.current) {
+          canvasRef.current = document.createElement('canvas');
         }
 
         let lastFrameCheck = 0;
         let frameTick = 0;
         const frameInterval = nativeDetector ? 30 : 35;
+
+        const runWasmPass = async (
+          vid: HTMLVideoElement,
+          modePass: 'sharp' | 'antiglare' | 'wide'
+        ) => {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+
+          const vw = vid.videoWidth;
+          const vh = vid.videoHeight;
+          const wRatio = modePass === 'wide' ? 0.94 : modePass === 'antiglare' ? 0.76 : 0.86;
+          const hRatio = modePass === 'wide' ? 0.72 : modePass === 'antiglare' ? 0.42 : 0.52;
+          const maxW = modePass === 'wide' ? 1080 : 1200;
+
+          const cropW = Math.round(vw * wRatio);
+          const cropH = Math.round(vh * hRatio);
+          const cropX = Math.round((vw - cropW) / 2);
+          const cropY = Math.round((vh - cropH) / 2);
+
+          const targetW = Math.min(maxW, cropW);
+          const targetH = Math.max(180, Math.round((cropH / cropW) * targetW));
+
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+
+          ctx.drawImage(vid, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
+          const imgData = ctx.getImageData(0, 0, targetW, targetH);
+
+          if (modePass === 'antiglare') {
+            enhanceAntiGlareInPlace(imgData);
+          }
+
+          const results = await readBarcodes(imgData, {
+            formats: TARGET_FORMATS_ZXING,
+            tryHarder: true,
+            tryRotate: true,
+            tryInvert: true,
+            tryDownscale: true,
+            downscaleFactor: 2,
+            minLineCount: modePass === 'antiglare' ? 1 : 2,
+            maxNumberOfSymbols: 1,
+            binarizer: modePass === 'wide' ? 'GlobalHistogram' : 'LocalAverage',
+            textMode: 'Plain',
+          });
+
+          if (!cancelled && !pausedRef.current && results && results.length > 0) {
+            const hit = results[0];
+            const value = hit?.text?.trim();
+            if (!value) return;
+
+            // On single-line anti-glare reads, accept immediately for checksum-protected formats (EAN/UPC/Code128/QR)
+            // and require 2 consecutive hits within 600ms for non-checksum linear formats (Code39/ITF)
+            if (modePass === 'antiglare' && !CHECKSUM_SAFE_FORMATS.has(hit.format)) {
+              const now = performance.now();
+              if (pendingWeakHitRef.current.code === value && now - pendingWeakHitRef.current.at < 600) {
+                pendingWeakHitRef.current = { code: '', at: 0 };
+                triggerHit(value);
+              } else {
+                pendingWeakHitRef.current = { code: value, at: now };
+              }
+              return;
+            }
+
+            triggerHit(value);
+          }
+        };
 
         const scanLoop = async (ts: number) => {
           if (cancelled) return;
@@ -285,38 +447,13 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
 
           isBusyRef.current = true;
           try {
+            frameTick = (frameTick + 1) % 4;
             if (nativeDetector) {
-              const detected = await nativeDetector.detect(vid);
-              if (!cancelled && !pausedRef.current && detected && detected.length > 0) {
-                const value = detected[0]?.rawValue;
-                if (value) {
-                  triggerHit(value);
-                }
-              }
-            } else if (wasmDetector && canvasRef.current) {
-              // Fast ROI crop for C++ WASM: alternates tight center window (3 frames) + wider window (every 4th frame)
-              frameTick = (frameTick + 1) % 4;
-              const widePass = frameTick === 0;
-              const vw = vid.videoWidth;
-              const vh = vid.videoHeight;
-              const cropW = Math.round(vw * (widePass ? 0.94 : 0.86));
-              const cropH = Math.round(vh * (widePass ? 0.72 : 0.52));
-              const cropX = Math.round((vw - cropW) / 2);
-              const cropY = Math.round((vh - cropH) / 2);
-
-              const targetW = Math.min(960, cropW);
-              const targetH = Math.max(180, Math.round((cropH / cropW) * targetW));
-
-              const canvas = canvasRef.current;
-              if (canvas.width !== targetW || canvas.height !== targetH) {
-                canvas.width = targetW;
-                canvas.height = targetH;
-              }
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (ctx) {
-                ctx.drawImage(vid, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
-                const imgData = ctx.getImageData(0, 0, targetW, targetH);
-                const detected = await wasmDetector.detect(imgData);
+              if (frameTick === 3) {
+                // Every 4th frame on Android, also run Anti-Glare C++ WASM pass for glossy nail polish bottles
+                await runWasmPass(vid, 'antiglare');
+              } else {
+                const detected = await nativeDetector.detect(vid);
                 if (!cancelled && !pausedRef.current && detected && detected.length > 0) {
                   const value = detected[0]?.rawValue;
                   if (value) {
@@ -324,6 +461,10 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
                   }
                 }
               }
+            } else {
+              // iOS Safari / iPad / Desktop: multi-pass ZXing-C++ WASM (Sharp -> Anti-Glare -> Sharp -> Wide)
+              const passMode = frameTick === 1 ? 'antiglare' : frameTick === 3 ? 'wide' : 'sharp';
+              await runWasmPass(vid, passMode);
             }
           } catch {
             // Frame decode error ignored
@@ -348,6 +489,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
 
     return () => {
       cancelled = true;
+      window.clearTimeout(glareHintTimer);
       stopCamera();
     };
   }, [isOpen, retryCount, stopCamera, triggerHit]);
@@ -789,6 +931,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
             >
               {paused
                 ? 'Leitura pausada — confirme na tela'
+                : showGlareHint
+                ? 'Frasco com brilho? Incline levemente o rótulo'
                 : 'Aponte para o código de barras ou QR Code'}
             </div>
           </>
