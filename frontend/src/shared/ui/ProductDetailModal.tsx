@@ -362,7 +362,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
 
-            {/* Numeração das Caixas */}
+            {/* Código de Barras / Numeração das Caixas */}
             <div
               style={{
                 minWidth: 0,
@@ -381,7 +381,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   letterSpacing: '0.4px',
                 }}
               >
-                Nº das Caixas
+                {v.factory_barcode && !v.box_numbers ? 'Código de Barras' : 'Nº das Caixas'}
               </div>
               <div
                 style={{
@@ -395,9 +395,24 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   lineHeight: 1.35,
                 }}
               >
-                <Boxes size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
-                <span style={{ wordBreak: 'break-word' }}>{v.box_numbers ? `Cx #${v.box_numbers}` : v.factory_barcode ? `EAN ${v.factory_barcode}` : 'Não informado'}</span>
+                {v.factory_barcode && !v.box_numbers ? (
+                  <Barcode size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                ) : (
+                  <Boxes size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                )}
+                <span style={{ wordBreak: 'break-word' }}>
+                  {v.box_numbers
+                    ? `Cx #${v.box_numbers}`
+                    : v.factory_barcode
+                    ? v.factory_barcode
+                    : 'Não informado'}
+                </span>
               </div>
+              {v.box_numbers && v.factory_barcode && (
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                  EAN {v.factory_barcode}
+                </div>
+              )}
               {v.container_date && (
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
                   Contêiner {v.container_date}

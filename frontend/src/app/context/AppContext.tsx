@@ -101,6 +101,11 @@ interface AppContextValue {
     options?: { fromPendingInvoice?: boolean }
   ) => void;
   updateProduct: (updatedProduct: Product & { variants: ProductVariant[] }) => void;
+  linkBarcodeToProduct: (
+    productId: string,
+    barcode: string,
+    options?: { variantId?: string; applyToAllVariants?: boolean }
+  ) => (Product & { variants: ProductVariant[] }) | null;
   deleteProduct: (productId: string) => void;
   deleteProductVariant: (productId: string, variantId: string) => void;
   relocateProductVariant: (
@@ -573,6 +578,52 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       },
       ...prev,
     ]);
+  };
+
+  const linkBarcodeToProduct = (
+    productId: string,
+    rawBarcode: string,
+    options?: { variantId?: string; applyToAllVariants?: boolean }
+  ): (Product & { variants: ProductVariant[] }) | null => {
+    const cleanBarcode = rawBarcode.trim();
+    if (!cleanBarcode) return null;
+
+    const target = products.find((p) => p.id === productId);
+    if (!target) return null;
+
+    const applyAll = options?.applyToAllVariants !== false;
+    const updatedVariants = target.variants.map((v) => {
+      const shouldUpdate = applyAll || !options?.variantId || v.id === options.variantId;
+      if (!shouldUpdate) return v;
+      return {
+        ...v,
+        factory_barcode: cleanBarcode,
+      };
+    });
+
+    const updatedProd: Product & { variants: ProductVariant[] } = {
+      ...target,
+      variants: updatedVariants,
+    };
+
+    setProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+    const delta = readProductsDelta();
+    delta.updatedById[updatedProd.id] = updatedProd;
+    writeProductsDelta(delta);
+
+    setLogs((prev) => [
+      {
+        id: `log-link-ean-${Date.now()}`,
+        user_name: user?.name || 'Operador',
+        action_type: 'CREATE_PRODUCT',
+        location: updatedProd.location_summary || 'Galpão 1',
+        details: `Vinculou código de barras EAN ${cleanBarcode} ao produto ${updatedProd.name_pt} (${updatedProd.supplier_code})`,
+        created_at: 'Agora mesmo',
+      },
+      ...prev,
+    ]);
+
+    return updatedProd;
   };
 
   const deleteProduct = (productId: string) => {
@@ -1250,6 +1301,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     products,
     addProduct,
     updateProduct,
+    linkBarcodeToProduct,
     deleteProduct,
     deleteProductVariant,
     relocateProductVariant,

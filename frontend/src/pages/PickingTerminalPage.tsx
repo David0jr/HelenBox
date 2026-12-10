@@ -15,6 +15,7 @@ import {
   Camera,
   Minus,
   Trash2,
+  Link2,
 } from 'lucide-react';
 import type { Order, OrderDivergence, OrderItem, Product, ProductVariant } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
@@ -110,6 +111,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   // Divergence Security Modal state
   const [divergenceAlert, setDivergenceAlert] = useState<ActiveDivergenceAlert | null>(null);
   const [showJustificationForm, setShowJustificationForm] = useState(false);
+  const [showLinkProductForm, setShowLinkProductForm] = useState(false);
+  const [linkProductSearch, setLinkProductSearch] = useState('');
   const [justificationReason, setJustificationReason] = useState(PRESET_JUSTIFICATIONS[0]);
   const [customJustificationText, setCustomJustificationText] = useState('');
   const [showDivergenceDrawer, setShowDivergenceDrawer] = useState(false);
@@ -587,10 +590,104 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     setTimeout(() => setFeedbackMessage(null), 3500);
   };
 
+  // Filtered catalog candidates when linking an unregistered barcode during picking
+  const linkProductResults = useMemo(() => {
+    if (!showLinkProductForm) return [];
+    const q = linkProductSearch.trim().toLowerCase();
+    if (!q) return appContext.products.slice(0, 12);
+    const matches: (Product & { variants: ProductVariant[] })[] = [];
+    for (const p of appContext.products) {
+      const codeHit =
+        (p.supplier_code && p.supplier_code.toLowerCase().includes(q)) ||
+        (p.sku_helenbox && p.sku_helenbox.toLowerCase().includes(q));
+      const nameHit = p.name_pt.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+      const varHit = p.variants?.some(
+        (v) =>
+          v.variant_sku.toLowerCase().includes(q) ||
+          (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(q)) ||
+          (v.color_code && v.color_code.toLowerCase().includes(q))
+      );
+      if (codeHit || nameHit || varHit) {
+        matches.push(p);
+        if (matches.length >= 20) break;
+      }
+    }
+    // Prioritize exact/prefix supplier_code matches first
+    matches.sort((a, b) => {
+      const aCode = (a.supplier_code || '').toLowerCase();
+      const bCode = (b.supplier_code || '').toLowerCase();
+      const aExact = aCode === q ? 0 : aCode.startsWith(q) ? 1 : 2;
+      const bExact = bCode === q ? 0 : bCode.startsWith(q) ? 1 : 2;
+      return aExact - bExact;
+    });
+    return matches;
+  }, [showLinkProductForm, linkProductSearch, appContext.products]);
+
+  const handleLinkScannedBarcodeToProduct = (targetProduct: Product & { variants: ProductVariant[] }) => {
+    if (!divergenceAlert) return;
+    const code = divergenceAlert.scannedCode;
+    const updatedProd = appContext.linkBarcodeToProduct(targetProduct.id, code, {
+      applyToAllVariants: true,
+    });
+
+    setShowLinkProductForm(false);
+    setLinkProductSearch('');
+    setShowJustificationForm(false);
+    setDivergenceAlert(null);
+    audioFeedback.playScanSuccess();
+
+    if (updatedProd && currentOrder) {
+      // If any variant of the newly linked product is part of the current order, continue picking seamlessly
+      if (updatedProd.variants.length >= 2) {
+        const sharedOpts: SharedBarcodeOption[] = updatedProd.variants.map((variant) => {
+          const idx = findOrderItemIndexForVariant(currentOrder, variant);
+          return {
+            product: updatedProd,
+            variant,
+            orderItemIndex: idx,
+            orderItem: idx >= 0 ? currentOrder.items[idx] : null,
+          };
+        });
+        const hasOrderItem = sharedOpts.some((opt) => opt.orderItem !== null);
+        if (hasOrderItem) {
+          sharedOpts.sort((a, b) => {
+            const score = (opt: SharedBarcodeOption) => {
+              if (opt.orderItem && opt.orderItem.quantity_scanned < opt.orderItem.quantity_ordered) return 0;
+              if (opt.orderItem) return 1;
+              return 2;
+            };
+            return score(a) - score(b);
+          });
+          setSharedBarcodePrompt({
+            scannedCode: code,
+            familyTitle: updatedProd.name_pt,
+            options: sharedOpts,
+          });
+          setSharedColorSearch('');
+          return;
+        }
+      } else if (updatedProd.variants.length === 1) {
+        const idx = findOrderItemIndexForVariant(currentOrder, updatedProd.variants[0]);
+        if (idx >= 0) {
+          commitScannedOrderItem(idx, code);
+          return;
+        }
+      }
+    }
+
+    setFeedbackMessage({
+      text: `EAN ${code} vinculado a ${targetProduct.name_pt} (${targetProduct.supplier_code}).`,
+      type: 'success',
+    });
+    setTimeout(() => setFeedbackMessage(null), 4000);
+  };
+
   // Action 1: Discard / Remove Divergent Item (No divergence registered)
   const handleRemoveDivergentItem = () => {
     setDivergenceAlert(null);
     setShowJustificationForm(false);
+    setShowLinkProductForm(false);
+    setLinkProductSearch('');
     setBarcodeInput('');
     setFeedbackMessage({
       text: 'Leitura descartada. Conferência mantida sem divergência.',
@@ -1940,8 +2037,175 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                 )}
               </div>
 
-              {/* Justification Form or Primary/Secondary Actions */}
-              {showJustificationForm ? (
+              {/* Link Barcode to Product Picker OR Justification Form OR Primary/Secondary Actions */}
+              {showLinkProductForm ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      Vincular EAN {divergenceAlert.scannedCode}
+                    </span>
+                    <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                      Salvo para todas as cores
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-hover)',
+                      background: 'var(--bg-input)',
+                    }}
+                  >
+                    <Search size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Buscar por código ou nome (ex: RZJY-17)..."
+                      value={linkProductSearch}
+                      onChange={(e) => setLinkProductSearch(e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        border: 'none',
+                        outline: 'none',
+                        background: 'transparent',
+                        color: 'var(--text-primary)',
+                        fontSize: isMobile ? '16px' : '13px',
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      maxHeight: isMobile ? '240px' : '260px',
+                      overflowY: 'auto',
+                      WebkitOverflowScrolling: 'touch',
+                    }}
+                  >
+                    {linkProductResults.length === 0 ? (
+                      <div style={{ padding: '18px 12px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                        Nenhum produto encontrado para "{linkProductSearch}".
+                      </div>
+                    ) : (
+                      linkProductResults.map((prod) => (
+                        <button
+                          key={prod.id}
+                          type="button"
+                          onClick={() => handleLinkScannedBarcodeToProduct(prod)}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-light)',
+                            background: 'var(--bg-card)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                            {prod.image_url ? (
+                              <img
+                                src={prod.image_url}
+                                alt={prod.name_pt}
+                                style={{
+                                  width: '38px',
+                                  height: '38px',
+                                  borderRadius: '8px',
+                                  objectFit: 'cover',
+                                  border: '1px solid var(--border-light)',
+                                  flexShrink: 0,
+                                }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: '38px',
+                                  height: '38px',
+                                  borderRadius: '8px',
+                                  background: 'var(--bg-surface-hover)',
+                                  border: '1px solid var(--border-light)',
+                                  color: 'var(--text-muted)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Barcode size={15} />
+                              </div>
+                            )}
+
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: '13px',
+                                  fontWeight: 600,
+                                  color: 'var(--text-primary)',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {prod.name_pt}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '11.5px',
+                                  color: 'var(--text-muted)',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {prod.supplier_code} · {prod.category}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            style={{
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              color: 'var(--text-primary)',
+                              padding: '4px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-light)',
+                              background: 'var(--bg-surface-hover)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Vincular
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setShowLinkProductForm(false);
+                      setLinkProductSearch('');
+                    }}
+                    style={{ width: '100%', minHeight: '42px', borderRadius: '12px', fontSize: '13px' }}
+                  >
+                    Voltar
+                  </button>
+                </div>
+              ) : showJustificationForm ? (
                 <div
                   style={{
                     display: 'flex',
@@ -2042,6 +2306,29 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                   >
                     Descartar leitura
                   </button>
+
+                  {!divergenceAlert.isCatalogMatch && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setShowLinkProductForm(true);
+                        setLinkProductSearch('');
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: '44px',
+                        borderRadius: '12px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        justifyContent: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <Link2 size={15} />
+                      <span>Vincular a um produto</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
