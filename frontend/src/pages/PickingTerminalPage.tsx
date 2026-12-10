@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Barcode,
   CheckCircle2,
@@ -6,13 +7,14 @@ import {
   ArrowRight,
   Lock,
   ShieldAlert,
-  RotateCcw,
   MapPin,
   Eye,
   X,
   Search,
   Layers,
   Camera,
+  Minus,
+  Trash2,
 } from 'lucide-react';
 import type { Order, OrderDivergence, OrderItem, Product, ProductVariant } from '../shared/types';
 import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
@@ -99,6 +101,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>(getInitialOrderId);
   const [barcodeInput, setBarcodeInput] = useState('');
+  const [isBarcodeInputFocused, setIsBarcodeInputFocused] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
 
   // Divergence Security Modal state
@@ -213,20 +216,21 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
   const totalOrderedUnits = currentOrder
     ? currentOrder.items.reduce((acc, it) => acc + it.quantity_ordered, 0)
-    : 1;
+    : 0;
   const totalScannedUnits = currentOrder
     ? currentOrder.items.reduce((acc, it) => acc + it.quantity_scanned, 0)
     : 0;
   const allItemsChecked = currentOrder
-    ? currentOrder.items.every((it) => it.status === 'CHECKED' || it.quantity_scanned >= it.quantity_ordered)
+    ? currentOrder.items.length > 0 &&
+      currentOrder.items.every((it) => it.status === 'CHECKED' || it.quantity_scanned >= it.quantity_ordered)
     : false;
 
-  // Auto-focus input when association becomes true and no modal is open
+  // Auto-focus input on desktop when association becomes true and no modal is open
   useEffect(() => {
-    if (isAssociatedWithOrder && !divergenceAlert && !sharedBarcodePrompt) {
+    if (!isMobile && isAssociatedWithOrder && !divergenceAlert && !sharedBarcodePrompt) {
       barcodeInputRef.current?.focus();
     }
-  }, [isAssociatedWithOrder, divergenceAlert, sharedBarcodePrompt]);
+  }, [isMobile, isAssociatedWithOrder, divergenceAlert, sharedBarcodePrompt]);
 
   // Close shared-color selector on Escape
   useEffect(() => {
@@ -454,16 +458,69 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     commitScannedOrderItem(matchingItemIndex, cleanCode);
   };
 
+  // Decrement 1 scanned unit from an order item
+  const handleDecrementOrderItem = (itemId: string) => {
+    if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
+    const targetItem = currentOrder.items.find((it) => it.id === itemId);
+    if (!targetItem || targetItem.quantity_scanned <= 0) return;
+
+    const nextQty = Math.max(0, targetItem.quantity_scanned - 1);
+    const updatedItems = currentOrder.items.map((it) =>
+      it.id === itemId
+        ? {
+            ...it,
+            quantity_scanned: nextQty,
+            status: nextQty >= it.quantity_ordered ? ('CHECKED' as const) : ('PENDING' as const),
+          }
+        : it
+    );
+
+    const updatedOrder: Order = {
+      ...currentOrder,
+      items: updatedItems,
+      scanned_items: updatedItems.reduce((acc, it) => acc + it.quantity_scanned, 0),
+    };
+
+    updateOrderInStore(updatedOrder);
+    setFeedbackMessage({
+      text: `1 unidade removida de ${targetItem.product_name} (${nextQty}/${targetItem.quantity_ordered}).`,
+      type: 'warning',
+    });
+    setTimeout(() => setFeedbackMessage(null), 3000);
+  };
+
+  // Remove item line from active order checklist
+  const handleRemoveOrderItem = (itemId: string) => {
+    if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
+    const targetItem = currentOrder.items.find((it) => it.id === itemId);
+    if (!targetItem) return;
+
+    const updatedItems = currentOrder.items.filter((it) => it.id !== itemId);
+    const updatedOrder: Order = {
+      ...currentOrder,
+      items: updatedItems,
+      total_items: updatedItems.reduce((acc, it) => acc + it.quantity_ordered, 0),
+      scanned_items: updatedItems.reduce((acc, it) => acc + it.quantity_scanned, 0),
+    };
+
+    updateOrderInStore(updatedOrder);
+    setFeedbackMessage({
+      text: `Item removido do pedido: ${targetItem.product_name}.`,
+      type: 'warning',
+    });
+    setTimeout(() => setFeedbackMessage(null), 3500);
+  };
+
   // Action 1: Discard / Remove Divergent Item (No divergence registered)
   const handleRemoveDivergentItem = () => {
     setDivergenceAlert(null);
     setShowJustificationForm(false);
     setBarcodeInput('');
     setFeedbackMessage({
-      text: '✓ Item divergente removido da esteira. Pedido mantido 100% em conformidade.',
+      text: 'Leitura descartada. Conferência mantida sem divergência.',
       type: 'success',
     });
-    setTimeout(() => setFeedbackMessage(null), 4000);
+    setTimeout(() => setFeedbackMessage(null), 3500);
   };
 
   // Action 2: Proceed with Divergence (Register for Admin Audit)
@@ -524,10 +581,10 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     setDivergenceAlert(null);
     setShowJustificationForm(false);
     setFeedbackMessage({
-      text: `⚠️ Divergência registrada no pedido! Notificação enviada para auditoria do Administrador.`,
+      text: 'Divergência registrada para auditoria do administrador.',
       type: 'warning',
     });
-    setTimeout(() => setFeedbackMessage(null), 5000);
+    setTimeout(() => setFeedbackMessage(null), 4000);
   };
 
   // Finalize Picking -> Moves order to CHECKED ("Conferidos")
@@ -964,7 +1021,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     );
   }
 
-  const progressPercent = Math.min(100, Math.round((totalScannedUnits / totalOrderedUnits) * 100));
+  const progressPercent =
+    totalOrderedUnits > 0 ? Math.min(100, Math.round((totalScannedUnits / totalOrderedUnits) * 100)) : 0;
   const cleanOperatorName = currentOrder?.assigned_to_name
     ? currentOrder.assigned_to_name.replace(/\s*\(.*?\)\s*/g, '').trim()
     : null;
@@ -1256,38 +1314,54 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </button>
 
           {/* Clean Barcode / Physical Scanner Input */}
-          <form onSubmit={handleSubmit}>
-            <div style={{ position: 'relative' }}>
+          <form onSubmit={handleSubmit} style={{ margin: 0 }}>
+            <div
+              onClick={() => barcodeInputRef.current?.focus()}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                width: '100%',
+                height: '46px',
+                padding: '0 14px',
+                borderRadius: '12px',
+                border: isBarcodeInputFocused
+                  ? '1.5px solid var(--border-focus)'
+                  : '1px solid var(--border-light)',
+                background: 'var(--bg-input)',
+                boxShadow: isBarcodeInputFocused ? '0 0 0 3px rgba(17, 24, 39, 0.06)' : 'none',
+                transition: 'border-color var(--transition-fast), box-shadow var(--transition-fast)',
+                cursor: 'text',
+              }}
+            >
+              <Barcode
+                size={16}
+                color={isBarcodeInputFocused ? 'var(--text-primary)' : 'var(--text-muted)'}
+                style={{ flexShrink: 0, pointerEvents: 'none' }}
+              />
               <input
                 ref={barcodeInputRef}
                 type="text"
                 placeholder="Bipar com leitor ou digitar código..."
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
-                autoFocus
+                autoFocus={!isMobile}
+                onFocus={() => setIsBarcodeInputFocused(true)}
+                onBlur={() => setIsBarcodeInputFocused(false)}
                 style={{
-                  width: '100%',
-                  height: '44px',
-                  padding: '0 14px 0 40px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
+                  flex: 1,
+                  minWidth: 0,
+                  height: '100%',
+                  border: 'none',
                   outline: 'none',
-                  transition: 'border-color var(--transition-fast)',
+                  background: 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: isMobile ? '16px' : '13.5px',
+                  padding: 0,
+                  margin: 0,
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
                 }}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--helen-black)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--border-light)';
-                }}
-              />
-              <Barcode
-                size={16}
-                color="var(--text-muted)"
-                style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
               />
             </div>
           </form>
@@ -1386,431 +1460,488 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {currentOrder?.items.map((item, idx) => {
-              const isItemChecked = item.status === 'CHECKED' || item.quantity_scanned >= item.quantity_ordered;
-              const isOverScanned = item.quantity_scanned > item.quantity_ordered;
+            {currentOrder && currentOrder.items.length === 0 ? (
+              <div
+                style={{
+                  padding: '28px 20px',
+                  textAlign: 'center',
+                  fontSize: '13px',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                Nenhum item restante neste pedido.
+              </div>
+            ) : (
+              currentOrder?.items.map((item, idx) => {
+                const isItemChecked = item.status === 'CHECKED' || item.quantity_scanned >= item.quantity_ordered;
+                const isOverScanned = item.quantity_scanned > item.quantity_ordered;
 
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => {
-                    if (isAssociatedWithOrder) {
-                      handleScan(item.variant_sku);
-                    }
-                  }}
-                  style={{
-                    padding: isMobile ? '14px 16px' : '14px 20px',
-                    borderBottom:
-                      idx < (currentOrder?.items.length || 0) - 1
-                        ? '1px solid var(--border-subtle)'
-                        : 'none',
-                    background: isItemChecked ? 'var(--bg-surface)' : 'var(--bg-card)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '14px',
-                    cursor: isAssociatedWithOrder ? 'pointer' : 'default',
-                    transition: 'background var(--transition-fast)',
-                  }}
-                  title={isAssociatedWithOrder ? 'Toque para conferir este produto' : ''}
-                >
-                  {/* Left: Status Circle + Name + Color/Unit/Location */}
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0, flex: 1 }}>
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      if (isAssociatedWithOrder) {
+                        handleScan(item.variant_sku);
+                      }
+                    }}
+                    style={{
+                      padding: isMobile ? '14px 16px' : '14px 20px',
+                      borderBottom:
+                        idx < (currentOrder?.items.length || 0) - 1
+                          ? '1px solid var(--border-subtle)'
+                          : 'none',
+                      background: isItemChecked ? 'var(--bg-surface)' : 'var(--bg-card)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      cursor: isAssociatedWithOrder ? 'pointer' : 'default',
+                      transition: 'background var(--transition-fast)',
+                    }}
+                    title={isAssociatedWithOrder ? 'Toque para conferir 1 unidade' : ''}
+                  >
+                    {/* Left: Status Circle + Name + Color/Unit/Location */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          width: '20px',
+                          height: '20px',
+                          marginTop: '2px',
+                          borderRadius: '50%',
+                          border: isOverScanned
+                            ? '1.5px solid #D97706'
+                            : isItemChecked
+                            ? '1.5px solid #10B981'
+                            : '1.5px solid var(--border-hover)',
+                          background: isItemChecked && !isOverScanned ? '#10B981' : 'transparent',
+                          color: isOverScanned ? '#D97706' : '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {isOverScanned ? (
+                          <AlertTriangle size={11} />
+                        ) : isItemChecked ? (
+                          <CheckCircle2 size={13} strokeWidth={2.5} />
+                        ) : null}
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: isItemChecked ? 'var(--text-secondary)' : 'var(--text-primary)',
+                            textDecoration: isItemChecked && !isOverScanned ? 'line-through' : 'none',
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          {item.product_name}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          {item.collection_code && (
+                            <HashtagSwatch
+                              collectionCode={item.collection_code}
+                              colorCode={item.color_code}
+                              hexColor={item.hex_color}
+                              size="sm"
+                            />
+                          )}
+                          <UomBadge uom={item.uom_type} />
+                          {item.location_code && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11.5px',
+                                fontWeight: 500,
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              <MapPin size={11} color="var(--text-muted)" />
+                              {item.location_code}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Unit Decrement + Quantity Counter + Remove Item */}
                     <div
                       style={{
-                        width: '20px',
-                        height: '20px',
-                        marginTop: '2px',
-                        borderRadius: '50%',
-                        border: isOverScanned
-                          ? '1.5px solid #D97706'
-                          : isItemChecked
-                          ? '1.5px solid #10B981'
-                          : '1.5px solid var(--border-hover)',
-                        background: isItemChecked && !isOverScanned ? '#10B981' : 'transparent',
-                        color: isOverScanned ? '#D97706' : '#FFFFFF',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
+                        gap: isMobile ? '8px' : '10px',
                         flexShrink: 0,
                       }}
                     >
-                      {isOverScanned ? (
-                        <AlertTriangle size={11} />
-                      ) : isItemChecked ? (
-                        <CheckCircle2 size={13} strokeWidth={2.5} />
-                      ) : null}
-                    </div>
+                      {isAssociatedWithOrder && (
+                        <button
+                          type="button"
+                          disabled={item.quantity_scanned <= 0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDecrementOrderItem(item.id);
+                          }}
+                          title="Remover 1 unidade"
+                          aria-label="Remover 1 unidade"
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '9999px',
+                            border: '1px solid var(--border-light)',
+                            background: 'var(--bg-card)',
+                            color: 'var(--text-primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: item.quantity_scanned > 0 ? 'pointer' : 'not-allowed',
+                            opacity: item.quantity_scanned > 0 ? 1 : 0.35,
+                            transition: 'background var(--transition-fast), border-color var(--transition-fast)',
+                            padding: 0,
+                          }}
+                        >
+                          <Minus size={14} strokeWidth={2.2} />
+                        </button>
+                      )}
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: '13.5px',
-                          fontWeight: 600,
-                          color: isItemChecked ? 'var(--text-secondary)' : 'var(--text-primary)',
-                          textDecoration: isItemChecked && !isOverScanned ? 'line-through' : 'none',
-                          lineHeight: 1.3,
-                        }}
-                      >
-                        {item.product_name}
+                      <div style={{ textAlign: 'right', minWidth: '52px' }}>
+                        <div
+                          style={{
+                            fontSize: '14.5px',
+                            fontWeight: 700,
+                            color: isOverScanned
+                              ? '#B45309'
+                              : isItemChecked
+                              ? '#059669'
+                              : 'var(--text-primary)',
+                          }}
+                        >
+                          {item.quantity_scanned} / {item.quantity_ordered}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 500,
+                            color: isOverScanned
+                              ? '#B45309'
+                              : isItemChecked
+                              ? '#059669'
+                              : 'var(--text-muted)',
+                            marginTop: '1px',
+                          }}
+                        >
+                          {isOverScanned ? 'Excesso' : isItemChecked ? 'Conferido' : 'Pendente'}
+                        </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                        {item.collection_code && (
-                          <HashtagSwatch
-                            collectionCode={item.collection_code}
-                            colorCode={item.color_code}
-                            hexColor={item.hex_color}
-                            size="sm"
-                          />
-                        )}
-                        <UomBadge uom={item.uom_type} />
-                        {item.location_code && (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              fontSize: '11.5px',
-                              fontWeight: 500,
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            <MapPin size={11} color="var(--text-muted)" />
-                            {item.location_code}
-                          </span>
-                        )}
-                      </div>
+                      {isAssociatedWithOrder && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveOrderItem(item.id);
+                          }}
+                          title="Remover item do pedido"
+                          aria-label="Remover item do pedido"
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '9999px',
+                            border: '1px solid var(--border-light)',
+                            background: 'var(--bg-card)',
+                            color: 'var(--text-muted)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            transition: 'background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast)',
+                            padding: 0,
+                          }}
+                        >
+                          <Trash2 size={13.5} />
+                        </button>
+                      )}
                     </div>
                   </div>
-
-                  {/* Right: Clean Tabular Quantity Counter */}
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div
-                      style={{
-                        fontSize: '14.5px',
-                        fontWeight: 700,
-                        color: isOverScanned
-                          ? '#B45309'
-                          : isItemChecked
-                          ? '#059669'
-                          : 'var(--text-primary)',
-                      }}
-                    >
-                      {item.quantity_scanned} / {item.quantity_ordered}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 500,
-                        color: isOverScanned
-                          ? '#B45309'
-                          : isItemChecked
-                          ? '#059669'
-                          : 'var(--text-muted)',
-                        marginTop: '1px',
-                      }}
-                    >
-                      {isOverScanned ? 'Excesso' : isItemChecked ? 'Conferido' : 'Pendente'}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>
 
-      {/* Modal de Alerta de Divergência na Bipagem */}
-      {divergenceAlert && (
-        <div
-          className="modal-overlay"
-          onClick={handleRemoveDivergentItem}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: isMobile ? 'flex-end' : 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: isMobile ? '0' : '16px',
-          }}
-        >
+      {/* Modal de Alerta de Divergência na Bipagem (Portal + Monocromático) */}
+      {divergenceAlert &&
+        createPortal(
           <div
-            className={isMobile ? 'card hb-mobile-sheet' : 'card'}
-            onClick={(e) => e.stopPropagation()}
+            className="modal-overlay"
+            onClick={handleRemoveDivergentItem}
             style={{
-              width: '100%',
-              maxWidth: isMobile ? '100%' : '520px',
-              maxHeight: isMobile ? 'calc(100% - 28px)' : '90vh',
-              overflowY: 'auto',
-              WebkitOverflowScrolling: 'touch',
-              borderRadius: isMobile ? '20px 20px 0 0' : '16px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: 'var(--shadow-lg)',
-              padding: isMobile ? '12px 16px calc(24px + env(safe-area-inset-bottom, 0px))' : '24px',
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
               display: 'flex',
-              flexDirection: 'column',
-              gap: isMobile ? '12px' : '16px',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '16px',
             }}
           >
-            {isMobile && (
-              <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: '2px' }}>
-                <div style={{ width: '40px', height: '4px', borderRadius: '9999px', background: 'var(--border-hover)' }} />
-              </div>
-            )}
-
-            {/* Alert Header with Close button */}
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0, flex: 1 }}>
-                <div
-                  style={{
-                    width: isMobile ? '38px' : '42px',
-                    height: isMobile ? '38px' : '42px',
-                    borderRadius: '50%',
-                    background: '#FEF2F2',
-                    border: '1px solid #FCA5A5',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <ShieldAlert size={isMobile ? 19 : 22} color="#DC2626" />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      color: '#DC2626',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px',
-                    }}
-                  >
-                    Regra de Segurança HelenBox
-                  </div>
-                  <h2 style={{ fontSize: isMobile ? '16px' : '17px', fontWeight: 800, color: 'var(--text-primary)', margin: '2px 0 0' }}>
-                    Alerta de Divergência na Bipagem
-                  </h2>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="hb-icon-btn"
-                onClick={handleRemoveDivergentItem}
-                aria-label="Fechar alerta"
-                style={{ width: '34px', height: '34px', flexShrink: 0 }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Divergence Details Box */}
             <div
+              className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+              onClick={(e) => e.stopPropagation()}
               style={{
-                background: '#FEF2F2',
-                border: '1px solid #FCA5A5',
-                borderRadius: '10px',
-                padding: '14px',
+                width: '100%',
+                maxWidth: isMobile ? '100%' : '440px',
+                maxHeight: isMobile ? 'calc(100% - 28px)' : '90vh',
+                overflowY: 'auto',
+                WebkitOverflowScrolling: 'touch',
+                borderRadius: isMobile ? '20px 20px 0 0' : '16px',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-light)',
+                boxShadow: '0 20px 48px rgba(15, 23, 42, 0.18)',
+                padding: isMobile ? '12px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '22px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '6px',
-                color: '#991B1B',
+                gap: '16px',
               }}
             >
-              <div style={{ fontSize: '13px', fontWeight: 800 }}>
-                {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
-                  <span>❌ PRODUTO NÃO RELACIONADO AO PEDIDO</span>
-                ) : (
-                  <span>⚠️ QUANTIDADE EXCEDIDA (PRODUTO A MAIS)</span>
-                )}
+              {isMobile && (
+                <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: '2px' }}>
+                  <div style={{ width: '36px', height: '4px', borderRadius: '9999px', background: 'var(--border-hover)' }} />
+                </div>
+              )}
+
+              {/* Clean Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <AlertTriangle size={17} />
+                  </div>
+                  <h2
+                    style={{
+                      fontSize: '16px',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      margin: 0,
+                    }}
+                  >
+                    {divergenceAlert.divergenceType === 'NOT_IN_ORDER'
+                      ? 'Produto fora do pedido'
+                      : 'Quantidade excedida'}
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  className="hb-icon-btn"
+                  onClick={handleRemoveDivergentItem}
+                  aria-label="Fechar alerta"
+                  style={{ width: '34px', height: '34px', flexShrink: 0 }}
+                >
+                  <X size={16} />
+                </button>
               </div>
 
-              <div style={{ fontSize: '12.5px', lineHeight: 1.45 }}>
-                {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
-                  <>
-                    O produto <strong>{divergenceAlert.productName}</strong> (Código: <code>{divergenceAlert.scannedCode}</code>) não faz parte deste pedido.
-                  </>
-                ) : (
-                  <>
-                    O item <strong>{divergenceAlert.productName}</strong> já atingiu a quantidade solicitada de <strong>{divergenceAlert.matchingItem?.quantity_ordered} unidades</strong>.
-                  </>
-                )}
-              </div>
-
-              <div style={{ fontSize: '11.5px', opacity: 0.9, marginTop: '2px' }}>
-                Pedido: <strong>{currentOrder?.order_number}</strong> • Cliente: <strong>{currentOrder?.customer_name}</strong>
-              </div>
-            </div>
-
-            {/* Clarification Text */}
-            <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.45 }}>
-              Remova o produto da caixa para corrigir a conferência. Se optar por manter o item, a divergência será registrada para auditoria do Administrador.
-            </p>
-
-            {/* Justification Form */}
-            {showJustificationForm ? (
+              {/* Neutral Summary Card */}
               <div
                 style={{
+                  background: 'var(--bg-surface-hover)',
+                  border: '1px solid var(--border-light)',
+                  borderRadius: '12px',
+                  padding: '14px 16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '10px',
-                  padding: '14px',
-                  borderRadius: '10px',
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-light)',
+                  gap: '6px',
                 }}
               >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Justificativa para o Administrador:
+                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.35 }}>
+                  {divergenceAlert.productName}
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {PRESET_JUSTIFICATIONS.map((preset) => (
+                <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
+                    <>Código {divergenceAlert.scannedCode} não pertence a este pedido.</>
+                  ) : (
+                    <>
+                      Quantidade solicitada já atingida ({divergenceAlert.matchingItem?.quantity_ordered}{' '}
+                      {divergenceAlert.matchingItem?.quantity_ordered === 1 ? 'unidade' : 'unidades'}).
+                    </>
+                  )}
+                </div>
+
+                {currentOrder && (
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {currentOrder.order_number} · {currentOrder.customer_name}
+                  </div>
+                )}
+              </div>
+
+              {/* Justification Form or Primary/Secondary Actions */}
+              {showJustificationForm ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Motivo da divergência
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {PRESET_JUSTIFICATIONS.map((preset) => {
+                      const active = justificationReason === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setJustificationReason(preset);
+                            setCustomJustificationText(preset);
+                          }}
+                          style={{
+                            fontSize: '12px',
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-pill)',
+                            border: active ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
+                            background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                            color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            transition: 'all var(--transition-fast)',
+                          }}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Descreva o motivo (opcional)..."
+                    value={customJustificationText}
+                    onChange={(e) => setCustomJustificationText(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
+                    }}
+                  />
+
+                  <div style={{ display: 'flex', gap: '10px', marginTop: '2px' }}>
                     <button
-                      key={preset}
                       type="button"
-                      onClick={() => {
-                        setJustificationReason(preset);
-                        setCustomJustificationText(preset);
-                      }}
+                      className="btn btn-secondary"
+                      onClick={() => setShowJustificationForm(false)}
+                      style={{ flex: 1, minHeight: '42px', borderRadius: '12px', fontSize: '13px' }}
+                    >
+                      Voltar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleConfirmDivergenceContinuance}
                       style={{
-                        fontSize: '11px',
-                        padding: '4px 10px',
-                        borderRadius: 'var(--radius-pill)',
-                        border: justificationReason === preset ? '1px solid #D97706' : '1px solid var(--border-light)',
-                        background: justificationReason === preset ? '#FEF3C7' : 'var(--bg-card)',
-                        color: justificationReason === preset ? '#92400E' : 'var(--text-secondary)',
+                        flex: 1.4,
+                        minHeight: '42px',
+                        borderRadius: '12px',
+                        fontSize: '13px',
                         fontWeight: 600,
-                        cursor: 'pointer',
                       }}
                     >
-                      {preset}
+                      Confirmar registro
                     </button>
-                  ))}
+                  </div>
                 </div>
-
-                <input
-                  type="text"
-                  placeholder="Ou descreva o motivo aqui..."
-                  value={customJustificationText}
-                  onChange={(e) => setCustomJustificationText(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-card)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                    outline: 'none',
-                  }}
-                />
-
-                <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setShowJustificationForm(false)}
-                    style={{ flex: 1, fontSize: '12px', borderRadius: 'var(--radius-pill)' }}
-                  >
-                    Voltar
-                  </button>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={handleConfirmDivergenceContinuance}
+                    onClick={handleRemoveDivergentItem}
                     style={{
-                      flex: 1.5,
-                      fontSize: '12px',
-                      borderRadius: 'var(--radius-pill)',
-                      background: '#DC2626',
-                      color: '#FFFFFF',
-                      fontWeight: 700,
+                      width: '100%',
+                      minHeight: '46px',
+                      borderRadius: '12px',
+                      fontSize: '13.5px',
+                      fontWeight: 600,
+                      justifyContent: 'center',
                     }}
                   >
-                    Confirmar Divergência
+                    Descartar leitura
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setShowJustificationForm(true)}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      borderRadius: '12px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    Registrar divergência
                   </button>
                 </div>
-              </div>
-            ) : (
-              /* Action Buttons */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '2px' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleRemoveDivergentItem}
-                  style={{
-                    width: '100%',
-                    minHeight: '46px',
-                    padding: '11px 16px',
-                    borderRadius: '12px',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    background: '#10B981',
-                    borderColor: '#10B981',
-                    color: '#FFFFFF',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    whiteSpace: 'normal',
-                  }}
-                >
-                  <RotateCcw size={15} style={{ flexShrink: 0 }} />
-                  <span>Remover Item Bipado (Descartar)</span>
-                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowJustificationForm(true)}
-                  style={{
-                    width: '100%',
-                    minHeight: '44px',
-                    padding: '10px 16px',
-                    borderRadius: '12px',
-                    fontSize: '12.5px',
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    borderColor: 'var(--border-hover)',
-                    background: 'var(--bg-surface)',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    whiteSpace: 'normal',
-                  }}
-                >
-                  <AlertTriangle size={14} color="#D97706" style={{ flexShrink: 0 }} />
-                  <span>Manter com Divergência (Registrar p/ ADM)</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL SELETOR RÁPIDO DE COR / VARIAÇÃO (EAN COMPARTILHADO DA CHINA) */}
-      {sharedBarcodePrompt && (
-        <div
-          onClick={() => {
-            setSharedBarcodePrompt(null);
-            setSharedColorSearch('');
-          }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(17, 24, 39, 0.5)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: isMobile ? 'flex-end' : 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: isMobile ? '0' : '20px',
-          }}
-        >
+      {/* MODAL SELETOR RÁPIDO DE COR / VARIAÇÃO (EAN COMPARTILHADO DA CHINA - Portal) */}
+      {sharedBarcodePrompt &&
+        createPortal(
+          <div
+            onClick={() => {
+              setSharedBarcodePrompt(null);
+              setSharedColorSearch('');
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(17, 24, 39, 0.5)',
+              backdropFilter: 'blur(3px)',
+              display: 'flex',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '20px',
+            }}
+          >
           <div
             className={isMobile ? 'hb-mobile-sheet' : undefined}
             onClick={(e) => e.stopPropagation()}
@@ -2107,7 +2238,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* HIGH-SPEED SHOPEE-STYLE CAMERA BARCODE & QR SCANNER */}

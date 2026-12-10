@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  ChevronLeft,
+  X,
   Zap,
   ZapOff,
   CheckCircle2,
@@ -402,14 +403,14 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     mode === 'picking' && typeof progressCurrent === 'number' && typeof progressTotal === 'number' && progressTotal > 0;
   const progressPct = hasProgress ? Math.min(100, Math.round((progressCurrent / progressTotal) * 100)) : 0;
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
-        height: '100%',
+        height: '100dvh',
         width: '100%',
-        zIndex: 1090,
+        zIndex: 9990,
         backgroundColor: '#090D16',
         display: 'flex',
         flexDirection: 'column',
@@ -447,11 +448,11 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           gap: '12px',
         }}
       >
-        {/* Back button */}
+        {/* Close button (returns directly to picking checklist) */}
         <button
           type="button"
           onClick={onClose}
-          aria-label="Voltar"
+          aria-label="Fechar câmera"
           style={{
             width: '40px',
             height: '40px',
@@ -468,7 +469,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
             flexShrink: 0,
           }}
         >
-          <ChevronLeft size={21} strokeWidth={2.3} style={{ marginLeft: '-1px' }} />
+          <X size={20} strokeWidth={2.2} />
         </button>
 
         {/* Center Brand Identity: HB Helenbox + Active Context */}
@@ -952,6 +953,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
