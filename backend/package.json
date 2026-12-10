@@ -1,0 +1,26 @@
+{
+  "name": "helenbox-backend",
+  "version": "1.0.0",
+  "description": "HelenBox WMS Backend API — Arquitetura Hexagonal (Ports & Adapters) + Supabase PostgreSQL",
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "seed:kyte": "tsx scripts/seedKyteCatalog.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.1",
+    "@supabase/supabase-js": "^2.50.0",
+    "dotenv": "^16.5.0",
+    "fastify": "^5.3.2",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

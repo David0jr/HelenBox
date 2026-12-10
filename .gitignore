@@ -6,9 +6,12 @@ node_modules/
 dist/
 dist-ssr/
 frontend/dist/
+backend/dist/
 
 # Environment and local configs
 .env
+backend/.env
+frontend/.env
 .env.local
 .env.*.local
 
