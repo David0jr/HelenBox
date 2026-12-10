@@ -4,30 +4,37 @@ import {
   Plus,
   Barcode,
   ArrowRightLeft,
-  MapPin,
   Package,
   ChevronDown,
   ChevronUp,
-  ChevronLeft,
   ChevronRight,
   X,
-  Boxes,
   Edit2,
   Trash2,
   Check,
   Camera,
+  MoreHorizontal,
+  Eye,
 } from 'lucide-react';
 import type { Product, ProductVariant, ProductUom } from '../shared/types';
-import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
 import { BackButton } from '../shared/ui/BackButton';
 import { ProductThumb } from '../shared/ui/ProductThumb';
 import { ProductDetailModal } from '../shared/ui/ProductDetailModal';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
+import { PaginationBar } from '../shared/ui/PaginationBar';
 import { audioFeedback } from '../shared/lib/audioFeedback';
 import { useNavigate } from 'react-router-dom';
 import { useViewport } from '../shared/hooks/useViewport';
 
 import { useApp } from '../app/context/AppContext';
+
+const formatUnifiedAddress = (v?: ProductVariant, fallback?: string): string => {
+  if (v) {
+    return `${v.warehouse_code || 'DEP1'} · ${v.floor || 'P1'} · Rua ${v.aisle || 'A'}`;
+  }
+  if (!fallback) return 'DEP1 · P1 · Rua A';
+  return fallback.replace(/\s*\([^)]*\)/g, '').trim();
+};
 
 interface ProductsPageProps {
   products?: (Product & { variants: ProductVariant[] })[];
@@ -58,7 +65,26 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [isScanCameraOpen, setIsScanCameraOpen] = useState(false);
   const [scanCameraFeedback, setScanCameraFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
-  const PAGE_SIZE = 40;
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const PAGE_SIZE = 10;
+
+  useEffect(() => {
+    if (!openMenuKey) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-hb-menu="true"]')) return;
+      setOpenMenuKey(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuKey(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuKey]);
 
   const handleOpenCatalogScanner = () => {
     audioFeedback.unlock();
@@ -293,6 +319,10 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   );
 
   // Counts
+  const inStockCount = useMemo(
+    () => products.filter((p) => (p.total_stock_units || 0) > 0).length,
+    [products]
+  );
   const mixedBoxProductsCount = useMemo(
     () => products.filter((p) => p.variants.some((v) => v.is_mixed_box)).length,
     [products]
@@ -373,220 +403,346 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     [filteredProducts, pageStartIdx]
   );
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Clean Top Bar: Filter Pills + Search + Category + Add Button */}
-      <div
-        className="card"
-        style={{
-          padding: isMobile ? '16px' : isTablet ? '16px 18px' : '16px 20px',
-          display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
-          flexWrap: isMobile ? 'nowrap' : isTablet ? 'wrap' : 'nowrap',
-          alignItems: isMobile ? 'stretch' : 'center',
-          justifyContent: 'space-between',
-          gap: isMobile ? '12px' : '12px',
-          borderRadius: isMobile ? '14px' : '16px',
-        }}
-      >
-        {/* Left: Status Filter Pills (+ compact Novo button on mobile) */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexShrink: 0, minWidth: 0 }}>
-          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
+  const renderActionMenu = (
+    menuKey: string,
+    prod: Product & { variants: ProductVariant[] },
+    variant?: ProductVariant
+  ) => {
+    const targetVar = variant || prod.variants[0];
+    const isOpen = openMenuKey === menuKey;
+    return (
+      <div data-hb-menu="true" style={{ position: 'relative', display: 'inline-flex' }} onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={() => setOpenMenuKey((prev) => (prev === menuKey ? null : menuKey))}
+          aria-label="Ações do produto"
+          style={{
+            width: '32px',
+            height: '32px',
+            borderRadius: '8px',
+            border: isOpen ? '1px solid var(--border-hover)' : '1px solid transparent',
+            background: isOpen ? 'var(--bg-surface-hover)' : 'transparent',
+            color: 'var(--text-secondary)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <MoreHorizontal size={16} />
+        </button>
 
+        {isOpen && (
           <div
-            className="hb-hide-scrollbar"
+            data-hb-menu="true"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: 'var(--bg-surface-hover)',
-              padding: '4px',
-              borderRadius: 'var(--radius-pill)',
+              position: 'absolute',
+              top: 'calc(100% + 4px)',
+              right: 0,
+              minWidth: '176px',
+              background: 'var(--bg-card)',
               border: '1px solid var(--border-light)',
-              gap: '3px',
-              overflowX: 'auto',
-              maxWidth: '100%',
+              borderRadius: '12px',
+              boxShadow: '0 12px 28px rgba(17, 24, 39, 0.12)',
+              padding: '5px',
+              zIndex: 60,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '2px',
             }}
           >
-            <button
-              type="button"
-              onClick={() => setActiveTab('ALL')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: isMobile ? '7px 13px' : '7px 16px',
-                fontSize: isMobile ? '12.5px' : '13px',
-                fontWeight: activeTab === 'ALL' ? 700 : 500,
-                borderRadius: 'var(--radius-pill)',
-                border: 'none',
-                background: activeTab === 'ALL' ? 'var(--helen-black)' : 'transparent',
-                color: activeTab === 'ALL' ? '#FFFFFF' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <span>Todos</span>
-              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{products.length}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('MIXED_BOX')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: isMobile ? '7px 13px' : '7px 16px',
-                fontSize: isMobile ? '12.5px' : '13px',
-                fontWeight: activeTab === 'MIXED_BOX' ? 700 : 500,
-                borderRadius: 'var(--radius-pill)',
-                border: 'none',
-                background: activeTab === 'MIXED_BOX' ? 'var(--helen-black)' : 'transparent',
-                color: activeTab === 'MIXED_BOX' ? '#FFFFFF' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#F59E0B' }} />
-              <span>{isMobile ? 'Mista' : 'Caixa Mista'}</span>
-              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{mixedBoxProductsCount}</span>
-            </button>
-
-            {outOfStockCount > 0 && (
+            {targetVar && (
               <button
                 type="button"
-                onClick={() => setActiveTab('OUT_OF_STOCK')}
+                onClick={() => {
+                  setOpenMenuKey(null);
+                  setSelectedVariantModal({ product: prod, variant: targetVar });
+                }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: isMobile ? '7px 13px' : '7px 16px',
-                  fontSize: isMobile ? '12.5px' : '13px',
-                  fontWeight: activeTab === 'OUT_OF_STOCK' ? 700 : 500,
-                  borderRadius: 'var(--radius-pill)',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
                   border: 'none',
-                  background: activeTab === 'OUT_OF_STOCK' ? 'var(--helen-black)' : 'transparent',
-                  color: activeTab === 'OUT_OF_STOCK' ? '#FFFFFF' : 'var(--text-secondary)',
+                  background: 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: '12.5px',
+                  fontWeight: 500,
                   cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'all var(--transition-fast)',
+                  textAlign: 'left',
+                  width: '100%',
                 }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
               >
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#EF4444' }} />
-                <span>Esgotados</span>
-                <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{outOfStockCount}</span>
+                <Eye size={14} color="var(--text-secondary)" />
+                <span>Ver detalhes</span>
               </button>
             )}
-          </div>
-
-          {isMobile && (
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={onAddNewProduct}
-              style={{
-                minHeight: '38px',
-                padding: '0 16px',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
+              onClick={() => {
+                setOpenMenuKey(null);
+                openEditProductModal(prod, targetVar);
               }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: '12.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+                textAlign: 'left',
+                width: '100%',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
-              <Plus size={14} />
-              <span>Novo</span>
+              <Edit2 size={14} color="var(--text-secondary)" />
+              <span>Editar</span>
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                onOpenRelocateModal(prod, targetVar);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: '12.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+                textAlign: 'left',
+                width: '100%',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <ArrowRightLeft size={14} color="var(--text-secondary)" />
+              <span>Realocar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                onOpenLabelModal(prod, targetVar);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: '12.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+                textAlign: 'left',
+                width: '100%',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <Barcode size={14} color="var(--text-secondary)" />
+              <span>Gerar etiqueta</span>
+            </button>
+            <div style={{ height: '1px', background: 'var(--border-light)', margin: '3px 0' }} />
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                setDeletingProductTarget({ product: prod, variant });
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--color-danger)',
+                fontSize: '12.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+                textAlign: 'left',
+                width: '100%',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <Trash2 size={14} />
+              <span>Excluir</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
-        {/* Right: Search + Category + Add Button */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flex: '1 1 auto',
-            justifyContent: isMobile ? 'stretch' : 'flex-end',
-            minWidth: 0,
-            flexWrap: isMobile || isTablet ? 'wrap' : 'nowrap',
-          }}
-        >
-          <div style={{ position: 'relative', flex: isMobile ? '1 1 100%' : '1 1 220px', maxWidth: isMobile ? '100%' : '330px', minWidth: '150px' }}>
+  const stockTabs = [
+    { id: 'ALL' as const, label: 'Todos', count: products.length },
+    { id: 'IN_STOCK' as const, label: 'Em Estoque', count: inStockCount },
+    { id: 'OUT_OF_STOCK' as const, label: 'Esgotados', count: outOfStockCount },
+    ...(mixedBoxProductsCount > 0
+      ? [{ id: 'MIXED_BOX' as const, label: isMobile ? 'Mista' : 'Caixa Mista', count: mixedBoxProductsCount }]
+      : []),
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px' }}>
+      {/* Top Action Bar (Borderless & Clean) */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: isMobile ? 'column' : 'row',
+          flexWrap: isTablet ? 'wrap' : 'nowrap',
+          alignItems: isMobile ? 'stretch' : 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+        }}
+      >
+        {/* Row 1 on Mobile / Left side on Desktop: Search + Mobile Quick Actions */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: isMobile ? '1 1 auto' : '1 1 320px', minWidth: 0 }}>
+          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
+
+          <div style={{ position: 'relative', flex: 1, maxWidth: isMobile ? '100%' : '420px', minWidth: 0 }}>
             <input
               type="text"
-              placeholder="Buscar código, nome, cor ou rua..."
+              placeholder="Buscar produto, código ou EAN..."
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               style={{
                 width: '100%',
                 height: '40px',
-                padding: '0 44px 0 38px',
-                borderRadius: 'var(--radius-pill)',
+                padding: filterText ? '0 34px 0 36px' : '0 14px 0 36px',
+                borderRadius: '10px',
                 border: '1px solid var(--border-light)',
-                background: 'var(--bg-input)',
+                background: 'var(--bg-card)',
                 color: 'var(--text-primary)',
-                fontSize: '13px',
+                fontSize: isMobile ? '16px' : '13px',
                 outline: 'none',
               }}
             />
             <Search
               size={15}
               color="var(--text-muted)"
-              style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+              style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
             />
-            <button
-              type="button"
-              onClick={handleOpenCatalogScanner}
-              aria-label="Ler código de barras com a câmera"
-              title="Ler código de barras com a câmera"
-              style={{
-                position: 'absolute',
-                right: '5px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: '32px',
-                height: '32px',
-                borderRadius: '9999px',
-                border: 'none',
-                background: 'var(--bg-surface-hover)',
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
-            >
-              <Camera size={15} />
-            </button>
+            {filterText && (
+              <button
+                type="button"
+                onClick={() => setFilterText('')}
+                aria-label="Limpar busca"
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: '24px',
+                  height: '24px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
 
-          <div style={{ position: 'relative', width: isMobile ? '100%' : 'auto', maxWidth: isMobile ? '100%' : '220px', flexShrink: 0 }}>
+          {isMobile && (
+            <>
+              <button
+                type="button"
+                onClick={handleOpenCatalogScanner}
+                aria-label="Ler código de barras"
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-light)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <Camera size={17} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onAddNewProduct}
+                aria-label="Novo Produto"
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  padding: 0,
+                  borderRadius: '10px',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Plus size={18} />
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Category Dropdown + Desktop Actions */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            flexShrink: 0,
+            width: isMobile ? '100%' : 'auto',
+          }}
+        >
+          <div style={{ position: 'relative', width: isMobile ? '100%' : '220px' }}>
             <select
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
               style={{
                 width: '100%',
                 height: '40px',
-                padding: '0 38px 0 16px',
-                borderRadius: 'var(--radius-pill)',
+                padding: '0 34px 0 12px',
+                borderRadius: '10px',
                 border: '1px solid var(--border-light)',
-                background: 'var(--bg-surface)',
+                background: 'var(--bg-card)',
                 color: 'var(--text-primary)',
-                fontSize: '13px',
-                fontWeight: 600,
+                fontSize: isMobile ? '14px' : '13px',
+                fontWeight: 500,
                 cursor: 'pointer',
                 outline: 'none',
                 appearance: 'none',
                 WebkitAppearance: 'none',
               }}
             >
-              <option value="ALL">Todas as Categorias</option>
+              <option value="ALL">Todas as categorias</option>
               {categories.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
@@ -596,94 +752,152 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <ChevronDown
               size={15}
               color="var(--text-muted)"
-              style={{ position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+              style={{ position: 'absolute', right: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
             />
           </div>
 
           {!isMobile && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={onAddNewProduct}
-              style={{
-                height: '38px',
-                padding: '0 18px',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-            >
-              <Plus size={14} />
-              <span>Novo Produto</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleOpenCatalogScanner}
+                style={{
+                  height: '40px',
+                  padding: '0 14px',
+                  borderRadius: '10px',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Camera size={14} />
+                <span>Ler Código</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onAddNewProduct}
+                style={{
+                  height: '40px',
+                  padding: '0 16px',
+                  borderRadius: '10px',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Plus size={14} />
+                <span>Novo Produto</span>
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      {/* Clean Product Cards List */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {isSearching ? (
-          matchingVariants.length === 0 ? (
-            <div
-              className="card"
+      {/* Monochrome Underline Status Tabs */}
+      <div
+        className="hb-hide-scrollbar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: isMobile ? '18px' : '26px',
+          borderBottom: '1px solid var(--border-light)',
+          overflowX: 'auto',
+          paddingTop: '2px',
+        }}
+      >
+        {stockTabs.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
               style={{
-                padding: '48px 24px',
-                textAlign: 'center',
-                color: 'var(--text-muted)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                padding: '0 2px 11px',
+                border: 'none',
+                borderBottom: active ? '2px solid var(--helen-black)' : '2px solid transparent',
+                marginBottom: '-1px',
+                background: 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                fontSize: isMobile ? '13px' : '13.5px',
+                fontWeight: active ? 700 : 500,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                cursor: 'pointer',
               }}
             >
-              <Package size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} />
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Nenhum produto ou variação encontrada para "{filterText}"
-              </div>
-              <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                Verifique se digitou o código ou SKU corretamente.
-              </div>
-            </div>
-          ) : (
-            paginatedVariants.map(({ product: prod, variant: v }) => {
-              const varStock = v.stock_units || 0;
-              const isVarOut = varStock === 0;
-              const varImage = v.image_url || prod.image_url;
-              const unitSuffix = v.unit_label === 'Pacote' ? 'pct' : v.unit_label === 'Dúzia' ? 'dz' : 'pç';
+              <span>{tab.label}</span>
+              <span
+                style={{
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                  background: active ? 'var(--bg-surface-hover)' : 'transparent',
+                  padding: active ? '1px 7px' : '0',
+                  borderRadius: '9999px',
+                }}
+              >
+                {tab.count.toLocaleString('pt-BR')}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-              return (
-                <div
-                  key={v.id}
-                  className="card"
-                  onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
-                  style={{
-                    padding: isMobile ? '12px 14px' : '16px 20px',
-                    borderRadius: isMobile ? '12px' : '14px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-card)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: isMobile ? '10px' : '16px',
-                    flexWrap: 'wrap',
-                    cursor: 'pointer',
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--border-hover)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--border-light)';
-                  }}
-                >
-                  {/* Left: Specific Variant Photo + SKU + Name + Description + Location */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '10px' : '14px', minWidth: isMobile ? '0' : '260px', flex: '1 1 220px' }}>
+      {/* Main Executive Table (Desktop) / Clean Stacked Cards (Mobile) */}
+      {totalListCount === 0 ? (
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-light)',
+            borderRadius: '14px',
+            padding: '48px 24px',
+            textAlign: 'center',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <Package size={26} style={{ margin: '0 auto 8px', opacity: 0.45 }} />
+          <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+            {isSearching ? `Nenhum resultado para "${filterText}"` : 'Nenhum produto encontrado'}
+          </div>
+          <div style={{ fontSize: '12.5px', marginTop: '4px' }}>
+            Tente outro código, EAN, nome ou categoria.
+          </div>
+        </div>
+      ) : isMobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {isSearching
+            ? paginatedVariants.map(({ product: prod, variant: v }) => {
+                const varStock = v.stock_units || 0;
+                const varImage = v.image_url || prod.image_url;
+                const unitSuffix = v.unit_label === 'Pacote' ? 'pct' : v.unit_label === 'Dúzia' ? 'dz' : 'pç';
+                return (
+                  <div
+                    key={v.id}
+                    onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
+                    style={{
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '14px',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
                     <ProductThumb
                       src={varImage}
                       alt={v.variant_sku}
                       hexColor={v.hex_color}
-                      size={52}
+                      size={44}
                       onClickImage={
                         varImage
                           ? () =>
@@ -696,697 +910,573 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           : undefined
                       }
                     />
-
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: '12px',
-                            fontWeight: 800,
-                            color: '#FFFFFF',
-                            background: 'var(--helen-black)',
-                            padding: '2px 8px',
-                            borderRadius: '5px',
-                          }}
-                        >
-                          {v.variant_sku}
-                        </span>
-                        <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {prod.name_pt}
-                        </span>
-                        {v.collection_code && (
-                          <HashtagSwatch
-                            collectionCode={v.collection_code}
-                            colorCode={v.color_code}
-                            hexColor={v.hex_color}
-                            size="sm"
-                          />
-                        )}
-                        {v.is_mixed_box && (
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 600,
-                              padding: '2px 7px',
-                              borderRadius: '5px',
-                              background: 'var(--bg-surface-hover)',
-                              border: '1px solid var(--border-light)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            + Caixa Mista
-                          </span>
-                        )}
-                      </div>
-
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                          color: 'var(--text-primary)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {prod.name_pt}
+                      </div>
+                      <div
+                        style={{
                           fontSize: '11.5px',
                           color: 'var(--text-muted)',
-                          marginTop: '4px',
-                          flexWrap: 'wrap',
+                          marginTop: '3px',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
-                        {(v.aroma_flavor || v.color_tone) &&
-                          (v.aroma_flavor || v.color_tone) !== prod.name_pt && (
-                            <>
-                              <span
-                                style={{
-                                  color: 'var(--text-secondary)',
-                                  fontWeight: 400,
-                                  maxWidth: '340px',
-                                  whiteSpace: 'nowrap',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                }}
-                              >
-                                {v.aroma_flavor || v.color_tone}
-                              </span>
-                              <span>•</span>
-                            </>
-                          )}
-                        <span>{prod.category}</span>
-                        <span>•</span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <MapPin size={11} color="var(--text-muted)" />
-                          {v.warehouse_code || 'DEP1'} · {v.floor || 'P1'} · Rua {v.aisle || 'A'}
-                        </span>
-                        {v.box_numbers && (
-                          <>
-                            <span>•</span>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: 'var(--text-primary)', fontWeight: 600 }}>
-                              <Boxes size={11} />
-                              Cx #{v.box_numbers}
-                            </span>
-                          </>
-                        )}
+                        {v.variant_sku} · {formatUnifiedAddress(v)}
                       </div>
                     </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                        {varStock.toLocaleString('pt-BR')} {unitSuffix}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {v.boxes_count || 0} cx
+                      </div>
+                    </div>
+                    <ChevronRight size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
                   </div>
+                );
+              })
+            : paginatedProducts.map((prod) => {
+                const totalUnits = prod.total_stock_units || 0;
+                const totalOwnBoxes = prod.variants.reduce((acc, v) => acc + (v.boxes_count || 0), 0);
+                const isExpanded = expandedProductIds[prod.id] ?? false;
+                const firstVar = prod.variants[0];
 
-                  {/* Right: Exact Stock of this specific SKU + Actions */}
+                return (
                   <div
-                    onClick={(e) => e.stopPropagation()}
+                    key={prod.id}
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: isMobile ? 'space-between' : 'flex-end',
-                      width: isMobile ? '100%' : 'auto',
-                      paddingTop: isMobile ? '8px' : '0',
-                      borderTop: isMobile ? '1px solid var(--border-subtle)' : 'none',
-                      gap: isMobile ? '10px' : '20px',
-                      flexWrap: 'wrap',
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '14px',
+                      overflow: 'hidden',
                     }}
                   >
-                    <div style={{ textAlign: isMobile ? 'left' : 'right' }}>
-                      <div
-                        style={{
-                          fontSize: '18px',
-                          fontWeight: 800,
-                          color: isVarOut ? 'var(--color-danger)' : 'var(--text-primary)',
-                          lineHeight: 1.1,
-                        }}
-                      >
-                        {varStock.toLocaleString('pt-BR')}{' '}
-                        <span style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-muted)' }}>{unitSuffix}</span>
+                    <div
+                      onClick={() => {
+                        if (prod.variants.length > 1) {
+                          toggleExpand(prod.id);
+                        } else if (firstVar) {
+                          setSelectedVariantModal({ product: prod, variant: firstVar });
+                        }
+                      }}
+                      style={{
+                        padding: '12px 14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <ProductThumb
+                        src={prod.image_url}
+                        alt={prod.name_pt}
+                        size={44}
+                        onClickImage={
+                          prod.image_url
+                            ? () =>
+                                setPreviewImage({
+                                  url: prod.image_url!,
+                                  code: prod.supplier_code,
+                                  name: prod.name_pt,
+                                  subtitle: prod.category,
+                                })
+                            : undefined
+                        }
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: 'var(--text-primary)',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {prod.name_pt}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            color: 'var(--text-muted)',
+                            marginTop: '3px',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {prod.sku_helenbox || prod.supplier_code}
+                          {prod.variants.length > 1 ? ` · ${prod.variants.length} variações` : ''}
+                          {' · '}
+                          {formatUnifiedAddress(firstVar, prod.location_summary)}
+                        </div>
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 600, marginTop: '2px' }}>
-                        {v.boxes_count || 0} caixas {v.is_mixed_box ? '+ mista' : 'fechadas'}
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                          {totalUnits.toLocaleString('pt-BR')} pç
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          {totalOwnBoxes} cx
+                        </div>
                       </div>
+                      {prod.variants.length > 1 ? (
+                        isExpanded ? (
+                          <ChevronUp size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                        ) : (
+                          <ChevronDown size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                        )
+                      ) : (
+                        <ChevronRight size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                      )}
                     </div>
 
-                    {/* Action Buttons */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => onOpenLabelModal(prod, v)}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
-                      >
-                        <Barcode size={13} />
-                        <span>Etiqueta</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => onOpenRelocateModal(prod, v)}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
-                      >
-                        <ArrowRightLeft size={13} />
-                        <span>Realocar</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hb-icon-btn"
-                        onClick={() => openEditProductModal(prod, v)}
-                        style={{ width: '34px', height: '34px', color: 'var(--text-secondary)' }}
-                        title="Editar produto"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hb-icon-btn"
-                        onClick={() => setDeletingProductTarget({ product: prod, variant: v })}
-                        style={{
-                          width: '34px',
-                          height: '34px',
-                          color: 'var(--color-danger)',
-                        }}
-                        title="Excluir produto"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    {isExpanded && prod.variants.length > 1 && (
+                      <div style={{ borderTop: '1px solid var(--border-light)', background: 'var(--bg-surface-hover)' }}>
+                        {prod.variants.map((v) => (
+                          <div
+                            key={v.id}
+                            onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
+                            style={{
+                              padding: '10px 14px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '10px',
+                              borderBottom: '1px solid var(--border-light)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                {v.variant_sku}
+                                {v.aroma_flavor || v.color_tone ? ` · ${v.aroma_flavor || v.color_tone}` : ''}
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                {formatUnifiedAddress(v)}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                              <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                                {(v.stock_units || 0).toLocaleString('pt-BR')} pç
+                              </span>
+                              <ChevronRight size={14} color="var(--text-muted)" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              );
-            })
-          )
-        ) : filteredProducts.length === 0 ? (
+                );
+              })}
+
           <div
-            className="card"
             style={{
-              padding: '48px 24px',
-              textAlign: 'center',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-light)',
+              borderRadius: '14px',
+              overflow: 'hidden',
+            }}
+          >
+            <PaginationBar
+              currentPage={safePage}
+              totalItems={totalListCount}
+              itemsPerPage={PAGE_SIZE}
+              itemLabel={isSearching ? 'variações' : 'produtos'}
+              onPageChange={(page) => {
+                setCurrentPage(page);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        /* Desktop & Tablet Clean Executive Table Card */
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-light)',
+            borderRadius: '14px',
+            overflow: 'visible',
+          }}
+        >
+          {/* Table Header */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(240px, 2.2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(100px, 0.75fr) 56px',
+              alignItems: 'center',
+              gap: '14px',
+              padding: '12px 20px',
+              borderBottom: '1px solid var(--border-light)',
+              fontSize: '11px',
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
               color: 'var(--text-muted)',
             }}
           >
-            <Package size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} />
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Nenhum produto encontrado
-            </div>
-            <div style={{ fontSize: '12px', marginTop: '4px' }}>
-              Pesquise por código (ex: CMJD-002, HKXS-009, RGJ-2418) ou número da caixa (ex: 353, 511).
-            </div>
+            <span>Produto</span>
+            <span>Categoria</span>
+            <span>Endereço</span>
+            <span style={{ textAlign: 'right' }}>Estoque</span>
+            <span style={{ textAlign: 'right' }}>Ações</span>
           </div>
-        ) : (
-          paginatedProducts.map((prod) => {
-            const totalUnits = prod.total_stock_units || 0;
-            const totalOwnBoxes = prod.variants.reduce((acc, v) => acc + (v.boxes_count || 0), 0);
-            const hasMixedBox = prod.variants.some((v) => v.is_mixed_box);
-            const isExpanded = expandedProductIds[prod.id] ?? false;
 
-            return (
-              <div
-                key={prod.id}
-                className="card"
-                style={{
-                  padding: 0,
-                  borderRadius: '14px',
-                  overflow: 'hidden',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-card)',
-                }}
-              >
-                {/* Parent Product Header Row */}
-                <div
-                  onClick={() => {
-                    if (prod.variants.length > 1) {
-                      toggleExpand(prod.id);
-                    } else if (prod.variants[0]) {
-                      setSelectedVariantModal({ product: prod, variant: prod.variants[0] });
-                    }
-                  }}
-                  style={{
-                    padding: isMobile ? '16px' : '16px 20px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: isMobile ? '12px' : '16px',
-                    flexWrap: 'wrap',
-                    cursor: 'pointer',
-                    background: 'var(--bg-card)',
-                  }}
-                >
-                  {/* Left: Photo + Name + Category & Location */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '10px' : '14px', minWidth: isMobile ? '0' : '260px', flex: '1 1 220px' }}>
-                    <ProductThumb
-                      src={prod.image_url}
-                      alt={prod.name_pt}
-                      size={52}
-                      onClickImage={
-                        prod.image_url
-                          ? () =>
-                              setPreviewImage({
-                                url: prod.image_url!,
-                                code: prod.supplier_code,
-                                name: prod.name_pt,
-                                subtitle: prod.category,
-                              })
-                          : undefined
-                      }
-                    />
+          {/* Table Rows */}
+          {isSearching
+            ? paginatedVariants.map(({ product: prod, variant: v }) => {
+                const varStock = v.stock_units || 0;
+                const varImage = v.image_url || prod.image_url;
+                const unitSuffix = v.unit_label === 'Pacote' ? 'pct' : v.unit_label === 'Dúzia' ? 'dz' : 'pç';
 
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {prod.name_pt}
-                        </span>
-                        {prod.variants.length > 1 && (
-                          <span
-                            style={{
-                              fontSize: '10.5px',
-                              fontWeight: 600,
-                              padding: '2px 7px',
-                              borderRadius: '5px',
-                              background: 'var(--bg-surface-hover)',
-                              border: '1px solid var(--border-light)',
-                              color: 'var(--text-secondary)',
-                              fontFamily: 'var(--font-mono)',
-                            }}
-                          >
-                            {prod.variants.length} variações
-                          </span>
-                        )}
-                        {hasMixedBox && (
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 600,
-                              padding: '2px 7px',
-                              borderRadius: '5px',
-                              background: 'var(--bg-surface-hover)',
-                              border: '1px solid var(--border-light)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            + Caixa Mista
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          fontSize: '11.5px',
-                          color: 'var(--text-muted)',
-                          marginTop: '4px',
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                          {prod.sku_helenbox || prod.supplier_code}
-                        </span>
-                        <span>•</span>
-                        <span>{prod.category}</span>
-                        <span>•</span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <MapPin size={11} color="var(--text-muted)" />
-                          {prod.location_summary}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Total Peças + Total Caixas + Actions */}
+                return (
                   <div
-                    onClick={(e) => e.stopPropagation()}
+                    key={v.id}
+                    onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: isMobile ? 'space-between' : 'flex-end',
-                      width: isMobile ? '100%' : 'auto',
-                      paddingTop: isMobile ? '12px' : '0',
-                      borderTop: isMobile ? '1px solid var(--border-subtle)' : 'none',
-                      gap: isMobile ? '12px' : '20px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div style={{ textAlign: isMobile ? 'left' : 'right' }}>
-                      <div
-                        style={{
-                          fontSize: '18px',
-                          fontWeight: 800,
-                          color: totalUnits === 0 ? 'var(--color-danger)' : 'var(--text-primary)',
-                          lineHeight: 1.1,
-                        }}
-                      >
-                        {totalUnits.toLocaleString('pt-BR')}{' '}
-                        <span style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-muted)' }}>pç</span>
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 600, marginTop: '2px' }}>
-                        {totalOwnBoxes} caixas {hasMixedBox ? '+ mista' : 'fechadas'}
-                      </div>
-                    </div>
-
-                    {/* Action Buttons */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => onOpenLabelModal(prod, prod.variants[0])}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
-                      >
-                        <Barcode size={13} />
-                        <span>Etiqueta</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => onOpenRelocateModal(prod, prod.variants[0])}
-                        style={{ borderRadius: 'var(--radius-pill)', padding: '7px 14px', fontSize: '12px' }}
-                      >
-                        <ArrowRightLeft size={13} />
-                        <span>Realocar</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hb-icon-btn"
-                        onClick={() => openEditProductModal(prod, prod.variants[0])}
-                        style={{ width: '34px', height: '34px', color: 'var(--text-secondary)' }}
-                        title="Editar produto"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hb-icon-btn"
-                        onClick={() => setDeletingProductTarget({ product: prod })}
-                        style={{
-                          width: '34px',
-                          height: '34px',
-                          color: 'var(--color-danger)',
-                        }}
-                        title="Excluir produto"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hb-icon-btn"
-                        onClick={() => toggleExpand(prod.id)}
-                        style={{
-                          width: '34px',
-                          height: '34px',
-                          color: 'var(--text-secondary)',
-                        }}
-                        title={isExpanded ? 'Recolher variações' : 'Ver variações'}
-                      >
-                        {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Clean Variants Grid with Code, Photo, Box Numbers & Stock */}
-                {isExpanded && prod.variants.length > 0 && (
-                  <div
-                    style={{
-                      background: 'var(--bg-surface)',
-                      borderTop: '1px solid var(--border-light)',
-                      padding: isMobile ? '10px' : '14px 20px',
                       display: 'grid',
-                      gridTemplateColumns: isMobile
-                        ? '1fr'
-                        : isTablet
-                        ? 'repeat(2, minmax(0, 1fr))'
-                        : 'repeat(auto-fill, minmax(340px, 1fr))',
-                      gap: isMobile ? '8px' : '12px',
+                      gridTemplateColumns: 'minmax(240px, 2.2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(100px, 0.75fr) 56px',
+                      alignItems: 'center',
+                      gap: '14px',
+                      padding: '13px 20px',
+                      borderBottom: '1px solid var(--border-light)',
+                      cursor: 'pointer',
+                      transition: 'background var(--transition-fast)',
                     }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
                   >
-                    {prod.variants.map((v) => {
-                      const varStock = v.stock_units || 0;
-                      const isVarOut = varStock === 0;
-                      const varImage = v.image_url || prod.image_url;
-
-                      return (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <ProductThumb
+                        src={varImage}
+                        alt={v.variant_sku}
+                        hexColor={v.hex_color}
+                        size={40}
+                        onClickImage={
+                          varImage
+                            ? () =>
+                                setPreviewImage({
+                                  url: varImage,
+                                  code: v.variant_sku,
+                                  name: prod.name_pt,
+                                  subtitle: v.aroma_flavor || v.color_tone || prod.category,
+                                })
+                            : undefined
+                        }
+                      />
+                      <div style={{ minWidth: 0 }}>
                         <div
-                          key={v.id}
-                          onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '12px',
-                            padding: '12px 14px',
-                            borderRadius: '12px',
-                            background: 'var(--bg-card)',
-                            border: '1px solid var(--border-light)',
-                            cursor: 'pointer',
-                            opacity: isVarOut ? 0.65 : 1,
-                            textAlign: 'left',
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: 'var(--text-primary)',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
                           }}
-                          title="Clique para visualizar os detalhes deste produto"
                         >
-                          {/* Variant Left: Photo + Structured Info */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
-                            <ProductThumb
-                              src={varImage}
-                              alt={v.variant_sku}
-                              hexColor={v.hex_color}
-                              size={44}
-                              onClickImage={
-                                varImage
-                                  ? () =>
-                                      setPreviewImage({
-                                        url: varImage,
-                                        code: v.variant_sku,
-                                        name: prod.name_pt,
-                                        subtitle: v.aroma_flavor || v.color_tone,
-                                      })
-                                  : undefined
-                              }
-                            />
+                          {prod.name_pt}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            color: 'var(--text-muted)',
+                            marginTop: '2px',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 500 }}>{v.variant_sku}</span>
+                          {v.aroma_flavor || v.color_tone ? ` · ${v.aroma_flavor || v.color_tone}` : ''}
+                          {v.factory_barcode ? ` · EAN ${v.factory_barcode}` : ''}
+                        </div>
+                      </div>
+                    </div>
 
-                            <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                              {/* Top Line: SKU Badge + Name */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        color: 'var(--text-secondary)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {prod.category}
+                    </span>
+
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        color: 'var(--text-secondary)',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {formatUnifiedAddress(v)}
+                    </span>
+
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                        {varStock === 0 ? 'Esgotado' : `${varStock.toLocaleString('pt-BR')} ${unitSuffix}`}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}>
+                        {v.boxes_count || 0} cx{v.is_mixed_box ? ' + mista' : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      {renderActionMenu(`var-${v.id}`, prod, v)}
+                    </div>
+                  </div>
+                );
+              })
+            : paginatedProducts.map((prod) => {
+                const totalUnits = prod.total_stock_units || 0;
+                const totalOwnBoxes = prod.variants.reduce((acc, v) => acc + (v.boxes_count || 0), 0);
+                const hasMixedBox = prod.variants.some((v) => v.is_mixed_box);
+                const isExpanded = expandedProductIds[prod.id] ?? false;
+                const firstVar = prod.variants[0];
+
+                return (
+                  <React.Fragment key={prod.id}>
+                    <div
+                      onClick={() => {
+                        if (prod.variants.length > 1) {
+                          toggleExpand(prod.id);
+                        } else if (firstVar) {
+                          setSelectedVariantModal({ product: prod, variant: firstVar });
+                        }
+                      }}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(240px, 2.2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(100px, 0.75fr) 56px',
+                        alignItems: 'center',
+                        gap: '14px',
+                        padding: '13px 20px',
+                        borderBottom: '1px solid var(--border-light)',
+                        cursor: 'pointer',
+                        transition: 'background var(--transition-fast)',
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-surface-hover)'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                        <ProductThumb
+                          src={prod.image_url}
+                          alt={prod.name_pt}
+                          size={40}
+                          onClickImage={
+                            prod.image_url
+                              ? () =>
+                                  setPreviewImage({
+                                    url: prod.image_url!,
+                                    code: prod.supplier_code,
+                                    name: prod.name_pt,
+                                    subtitle: prod.category,
+                                  })
+                              : undefined
+                          }
+                        />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                            <span
+                              style={{
+                                fontSize: '13.5px',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {prod.name_pt}
+                            </span>
+                            {prod.variants.length > 1 && (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  color: 'var(--text-muted)',
+                                  flexShrink: 0,
+                                }}
+                                title={isExpanded ? 'Recolher variações' : 'Ver variações'}
+                              >
+                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '11.5px',
+                              color: 'var(--text-muted)',
+                              marginTop: '2px',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 500 }}>
+                              {prod.sku_helenbox || prod.supplier_code}
+                            </span>
+                            {prod.variants.length > 1 ? ` · ${prod.variants.length} variações` : ''}
+                            {firstVar?.factory_barcode ? ` · EAN ${firstVar.factory_barcode}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        style={{
+                          fontSize: '12.5px',
+                          color: 'var(--text-secondary)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {prod.category}
+                      </span>
+
+                      <span
+                        style={{
+                          fontSize: '12.5px',
+                          color: 'var(--text-secondary)',
+                          fontVariantNumeric: 'tabular-nums',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {formatUnifiedAddress(firstVar, prod.location_summary)}
+                      </span>
+
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                          {totalUnits === 0 ? 'Esgotado' : `${totalUnits.toLocaleString('pt-BR')} pç`}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}>
+                          {totalOwnBoxes} cx{hasMixedBox ? ' + mista' : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        {renderActionMenu(`prod-${prod.id}`, prod)}
+                      </div>
+                    </div>
+
+                    {/* Expanded Variants Sub-list */}
+                    {isExpanded && prod.variants.length > 1 && (
+                      <div
+                        style={{
+                          background: 'var(--bg-surface-hover)',
+                          borderBottom: '1px solid var(--border-light)',
+                          padding: '6px 20px 10px 72px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px',
+                        }}
+                      >
+                        {prod.variants.map((v) => {
+                          const varStock = v.stock_units || 0;
+                          return (
+                            <div
+                              key={v.id}
+                              onClick={() => setSelectedVariantModal({ product: prod, variant: v })}
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'minmax(200px, 2fr) minmax(140px, 1fr) minmax(90px, 0.7fr) 44px',
+                                alignItems: 'center',
+                                gap: '12px',
+                                padding: '8px 12px',
+                                borderRadius: '10px',
+                                background: 'var(--bg-card)',
+                                border: '1px solid var(--border-light)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                                 <span
                                   style={{
                                     fontFamily: 'var(--font-mono)',
                                     fontSize: '11.5px',
-                                    fontWeight: 800,
+                                    fontWeight: 600,
                                     color: 'var(--text-primary)',
-                                    background: 'var(--bg-surface)',
-                                    padding: '2px 7px',
-                                    borderRadius: '5px',
-                                    border: '1px solid var(--border-light)',
                                     flexShrink: 0,
                                   }}
                                 >
                                   {v.variant_sku}
                                 </span>
-                                {v.hex_color && (
+                                {(v.aroma_flavor || v.color_tone) && (
                                   <span
                                     style={{
-                                      width: '10px',
-                                      height: '10px',
-                                      borderRadius: '50%',
-                                      backgroundColor: v.hex_color,
-                                      border: '1px solid rgba(0,0,0,0.15)',
-                                      flexShrink: 0,
+                                      fontSize: '12px',
+                                      color: 'var(--text-secondary)',
+                                      whiteSpace: 'nowrap',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
                                     }}
-                                  />
-                                )}
-                                <span
-                                  style={{
-                                    fontSize: '12.5px',
-                                    fontWeight: 700,
-                                    color: 'var(--text-primary)',
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                  }}
-                                >
-                                  {v.aroma_flavor || v.color_tone || prod.name_pt}
-                                </span>
-                              </div>
-
-                              {/* Bottom Line: Box Numbers + Location Pills */}
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                  fontSize: '11px',
-                                  color: 'var(--text-muted)',
-                                  flexWrap: 'wrap',
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '3px',
-                                    color: 'var(--text-secondary)',
-                                    fontWeight: 500,
-                                  }}
-                                >
-                                  <MapPin size={10} color="var(--text-muted)" />
-                                  {v.floor || 'P1'} · Rua {v.aisle || 'A'}
-                                </span>
-                                {v.box_numbers && (
-                                  <>
-                                    <span>•</span>
-                                    <span
-                                      style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '3px',
-                                        color: v.is_mixed_box ? '#D97706' : 'var(--text-secondary)',
-                                        fontWeight: 700,
-                                      }}
-                                    >
-                                      <Boxes size={10} />
-                                      Cx #{v.box_numbers}
-                                    </span>
-                                  </>
+                                  >
+                                    {v.aroma_flavor || v.color_tone}
+                                  </span>
                                 )}
                               </div>
-                            </div>
-                          </div>
 
-                          {/* Variant Right: Stock Quantity + Boxes Info + CRUD */}
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '10px',
-                              flexShrink: 0,
-                              paddingLeft: '12px',
-                              borderLeft: '1px solid var(--border-light)',
-                            }}
-                          >
-                            <div style={{ textAlign: 'right' }}>
-                              <div
+                              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                                {formatUnifiedAddress(v)}
+                              </span>
+
+                              <span
                                 style={{
-                                  fontSize: '14px',
-                                  fontWeight: 800,
-                                  color: isVarOut ? 'var(--color-danger)' : '#10B981',
-                                  lineHeight: 1.2,
+                                  textAlign: 'right',
+                                  fontSize: '12.5px',
+                                  fontWeight: 700,
+                                  color: 'var(--text-primary)',
+                                  fontVariantNumeric: 'tabular-nums',
                                 }}
                               >
-                                {isVarOut
-                                  ? 'Esgotado'
-                                  : v.unit_label === 'Dúzia' && v.qty_original
-                                  ? `${v.qty_original} dz`
-                                  : `${varStock.toLocaleString('pt-BR')} ${v.unit_label === 'Pacote' ? 'pct' : 'pç'}`}
-                              </div>
-                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
-                                {v.unit_label === 'Dúzia' ? `${varStock.toLocaleString('pt-BR')} pç • ` : ''}
-                                {v.boxes_count !== undefined && v.boxes_count > 0 ? `${v.boxes_count} cx` : ''}
-                                {v.units_per_box ? ` (${v.units_per_box}/cx)` : ''}
-                                {v.is_mixed_box ? (v.boxes_count ? ' + mista' : 'Caixa mista') : ''}
+                                {varStock === 0 ? 'Esgotado' : `${varStock.toLocaleString('pt-BR')} pç`}
+                              </span>
+
+                              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                {renderActionMenu(`sub-${v.id}`, prod, v)}
                               </div>
                             </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => openEditProductModal(prod, v)}
-                                style={{ width: '26px', height: '26px', padding: 0, borderRadius: '50%' }}
-                                title="Editar variação / SKU"
-                              >
-                                <Edit2 size={12.5} />
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => setDeletingProductTarget({ product: prod, variant: v })}
-                                style={{
-                                  width: '26px',
-                                  height: '26px',
-                                  padding: 0,
-                                  borderRadius: '50%',
-                                  color: 'var(--color-danger)',
-                                }}
-                                title="Excluir variação"
-                              >
-                                <Trash2 size={12.5} />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Pagination Bar (Monochrome & Fast for 3,000+ Kyte SKUs) */}
-      {totalListCount > PAGE_SIZE && (
-        <div
-          className="card"
-          style={{
-            padding: '12px 18px',
-            borderRadius: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-            Mostrando <strong>{pageStartIdx + 1}–{Math.min(pageStartIdx + PAGE_SIZE, totalListCount)}</strong> de{' '}
-            <strong>{totalListCount.toLocaleString('pt-BR')}</strong> {isSearching ? 'variações' : 'produtos'}
-          </span>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={safePage <= 1}
-              onClick={() => {
-                setCurrentPage((p) => Math.max(1, p - 1));
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '12px',
-                opacity: safePage <= 1 ? 0.45 : 1,
-              }}
-            >
-              <ChevronLeft size={14} />
-              <span>Anterior</span>
-            </button>
-
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', padding: '0 6px' }}>
-              {safePage} / {totalPages}
-            </span>
-
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={safePage >= totalPages}
-              onClick={() => {
-                setCurrentPage((p) => Math.min(totalPages, p + 1));
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              style={{
-                height: '32px',
-                padding: '0 12px',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '12px',
-                opacity: safePage >= totalPages ? 0.45 : 1,
-              }}
-            >
-              <span>Próxima</span>
-              <ChevronRight size={14} />
-            </button>
-          </div>
+          {/* Standard 10-per-page Pagination Footer */}
+          <PaginationBar
+            currentPage={safePage}
+            totalItems={totalListCount}
+            itemsPerPage={PAGE_SIZE}
+            itemLabel={isSearching ? 'variações' : 'produtos'}
+            onPageChange={(page) => {
+              setCurrentPage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         </div>
       )}
 

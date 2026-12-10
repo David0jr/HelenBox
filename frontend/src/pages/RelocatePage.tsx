@@ -2,23 +2,24 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   ArrowRightLeft,
   Check,
-  Building2,
   MapPin,
   ChevronDown,
-  History,
   Search,
   Package,
   X,
   ZoomIn,
+  Camera,
+  ArrowRight,
 } from 'lucide-react';
 import type { Product, ProductVariant, Warehouse } from '../shared/types';
 import type { NavTab } from '../widgets/Sidebar/Sidebar';
-import { HashtagSwatch } from '../shared/ui/HashtagSwatch';
-import { playSuccessSound } from '../shared/lib/audioFeedback';
+import { audioFeedback, playSuccessSound } from '../shared/lib/audioFeedback';
 import { BackButton } from '../shared/ui/BackButton';
+import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
 
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
+import { useAuth } from '../features/auth';
 import { TAB_ROUTE_MAP } from '../widgets/Sidebar/Sidebar';
 import { useViewport } from '../shared/hooks/useViewport';
 
@@ -30,6 +31,17 @@ interface RelocatePageProps {
   onRelocateSuccess?: (newLocation: string, qty: number, productName: string) => void;
 }
 
+interface SessionTransfer {
+  id: string;
+  productName: string;
+  sku: string;
+  origin: string;
+  destination: string;
+  qty: number;
+  operator: string;
+  time: string;
+}
+
 export const RelocatePage: React.FC<RelocatePageProps> = ({
   products: propProducts,
   warehouses: propWarehouses,
@@ -39,6 +51,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
 }) => {
   const navigate = useNavigate();
   const appContext = useApp();
+  const { user: currentUser } = useAuth();
   const { isMobile, isCompact } = useViewport();
 
   const products = propProducts || appContext.products;
@@ -62,7 +75,6 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     }
   };
 
-  // Lista plana de variações de produtos
   const allVariants = useMemo(() => {
     const list: { product: Product; variant: ProductVariant }[] = [];
     products.forEach((p) => {
@@ -73,49 +85,69 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     return list;
   }, [products]);
 
-  // Variação selecionada
   const [selectedVariantId, setSelectedVariantId] = useState<string>(allVariants[0]?.variant.id || '');
   const currentSelection = useMemo(() => {
     return allVariants.find((i) => i.variant.id === selectedVariantId) || allVariants[0];
   }, [allVariants, selectedVariantId]);
 
-  // Campo de busca digitável com dropdown de autocomplete para produtos
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  // Fechar dropdown de busca ao clicar fora
+  // Camera scanner state
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [cameraFeedback, setCameraFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
+
+  // Session transfers for crisp Origin -> Destination display
+  const [sessionTransfers, setSessionTransfers] = useState<SessionTransfer[]>([]);
+
+  // Modal de Zoom da Imagem do produto
+  const [previewImage, setPreviewImage] = useState<{ url: string; name: string; sku: string } | null>(null);
+
+  // Outside-click & Esc dismissal for search dropdown and lightbox
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
         setIsSearchOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSearchOpen(false);
+        setPreviewImage(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
-  // Filtragem rápida de produtos pelo que o usuário digita
   const matchingVariants = useMemo(() => {
     if (!searchQuery.trim()) return allVariants.slice(0, 8);
     const q = searchQuery.toLowerCase().trim();
-    return allVariants.filter(
-      ({ product, variant }) =>
-        variant.variant_sku.toLowerCase().includes(q) ||
-        product.name_pt.toLowerCase().includes(q) ||
-        product.supplier_code.toLowerCase().includes(q) ||
-        (variant.aroma_flavor && variant.aroma_flavor.toLowerCase().includes(q)) ||
-        (variant.collection_code && variant.collection_code.toLowerCase().includes(q)) ||
-        (variant.color_code && variant.color_code.toLowerCase().includes(q))
-    ).slice(0, 10);
+    return allVariants
+      .filter(
+        ({ product, variant }) =>
+          variant.variant_sku.toLowerCase().includes(q) ||
+          product.name_pt.toLowerCase().includes(q) ||
+          product.supplier_code.toLowerCase().includes(q) ||
+          (variant.factory_barcode && variant.factory_barcode.toLowerCase().includes(q)) ||
+          (variant.box_barcode && variant.box_barcode.toLowerCase().includes(q)) ||
+          (variant.aroma_flavor && variant.aroma_flavor.toLowerCase().includes(q)) ||
+          (variant.collection_code && variant.collection_code.toLowerCase().includes(q)) ||
+          (variant.color_code && variant.color_code.toLowerCase().includes(q))
+      )
+      .slice(0, 10);
   }, [allVariants, searchQuery]);
 
-  // Galpão de destino
+  // Galpão / Piso / Rua de destino
   const [destWarehouseCode, setDestWarehouseCode] = useState<string>(
     currentSelection?.variant.warehouse_code || warehouses[0]?.code || 'DEP1'
   );
 
-  // Pisos disponíveis no galpão selecionado
   const availableFloors = useMemo(() => {
     const list = storageFloors.filter((f) => f.warehouse_code === destWarehouseCode);
     return list.length > 0
@@ -131,7 +163,6 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     return availableFloors.find((f) => f.code === destFloorCode) || availableFloors[0];
   }, [availableFloors, destFloorCode]);
 
-  // Ruas disponíveis no piso selecionado
   const availableAisles = useMemo(() => {
     return storageAisles.filter(
       (a) => a.warehouse_code === destWarehouseCode && (a.floor_code || 'P1') === activeFloor.code
@@ -145,32 +176,54 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     return match || availableAisles[0] || null;
   }, [availableAisles, destAisleCode]);
 
-  // Quantidade a mover (padrão todo o saldo ou 1)
-  const [qty, setQty] = useState<number>(currentSelection?.variant.stock_units || 10);
+  const [qty, setQty] = useState<number>(currentSelection?.variant.stock_units || 12);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Feedback de sucesso
-  const [isSuccess, setIsSuccess] = useState<boolean>(false);
-  const [successMessage, setSuccessMessage] = useState<string>('');
-
-  // Modal de Zoom da Imagem do produto
-  const [previewImage, setPreviewImage] = useState<{ url: string; name: string; sku: string } | null>(null);
-
-  // Endereçamento formatado de origem e destino (Galpão · Piso · Rua)
   const currentOriginLocation = currentSelection
     ? `${currentSelection.variant.warehouse_code || 'DEP1'} · ${currentSelection.variant.floor || 'P1'} · Rua ${currentSelection.variant.aisle || 'A'}`
-    : 'Localização Desconhecida';
+    : 'DEP1 · P1 · Rua A';
 
   const destinationLocation = `${destWarehouseCode} · ${activeFloor.code} · Rua ${activeAisle?.code || destAisleCode}`;
-
-  // Imagem do produto atual
   const currentImageUrl = currentSelection?.variant.image_url || currentSelection?.product.image_url;
+  const maxStock = Math.max(1, currentSelection?.variant.stock_units || 1);
 
-  // Submissão da transferência
+  const handleCameraDetected = (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+
+    const found = allVariants.find(
+      ({ product, variant }) =>
+        variant.variant_sku.toLowerCase() === lower ||
+        (variant.factory_barcode && variant.factory_barcode.toLowerCase() === lower) ||
+        (variant.box_barcode && variant.box_barcode.toLowerCase() === lower) ||
+        variant.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
+        product.sku_helenbox.toLowerCase() === lower ||
+        product.supplier_code.toLowerCase() === lower
+    );
+
+    if (found) {
+      audioFeedback.playScanSuccess();
+      setSelectedVariantId(found.variant.id);
+      setQty(found.variant.stock_units || 12);
+      setSearchQuery('');
+      setIsSearchOpen(false);
+      setIsCameraOpen(false);
+      setCameraFeedback(null);
+      return;
+    }
+
+    audioFeedback.playScanError();
+    setCameraFeedback({ text: `Código "${clean}" não localizado no catálogo.`, type: 'error' });
+    setTimeout(() => setCameraFeedback(null), 3000);
+  };
+
   const handleConfirmRelocate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentSelection) return;
 
     const targetAisle = activeAisle?.code || destAisleCode || 'A';
+    const originSnapshot = currentOriginLocation;
 
     appContext.relocateProductVariant(currentSelection.variant.id, {
       warehouse_code: destWarehouseCode,
@@ -178,40 +231,55 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
       aisle: targetAisle,
     });
 
+    const now = new Date();
+    const timeLabel = `Hoje, ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    setSessionTransfers((prev) => [
+      {
+        id: `tr-${Date.now()}`,
+        productName: currentSelection.product.name_pt,
+        sku: currentSelection.variant.variant_sku,
+        origin: originSnapshot,
+        destination: destinationLocation,
+        qty,
+        operator: (currentUser?.name || 'Operador').replace(/\s*\(.*?\)\s*/g, '').split(' ')[0],
+        time: timeLabel,
+      },
+      ...prev.slice(0, 7),
+    ]);
+
     playSuccessSound();
-    setIsSuccess(true);
-    const msg = `Transferência de ${qty.toLocaleString('pt-BR')} peças de "${currentSelection.product.name_pt}" para ${destinationLocation} concluída!`;
-    setSuccessMessage(msg);
+    setSuccessMessage(
+      `${qty.toLocaleString('pt-BR')} pç de ${currentSelection.product.name_pt} movidas para ${destinationLocation}.`
+    );
 
     onRelocateSuccess(destinationLocation, qty, currentSelection.product.name_pt);
 
     setTimeout(() => {
-      setIsSuccess(false);
-    }, 4000);
+      setSuccessMessage(null);
+    }, 4500);
   };
 
-  // Histórico recente dos logs da ação RELOCATE
-  const recentRelocations = useMemo(() => {
-    return appContext.logs.filter((l) => l.action_type === 'RELOCATE').slice(0, 5);
+  const recentLogRelocations = useMemo(() => {
+    return appContext.logs.filter((l) => l.action_type === 'RELOCATE').slice(0, 6);
   }, [appContext.logs]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', textAlign: 'left' }}>
-      {/* 1. CABEÇALHO DA PÁGINA NO FORMATO LIMPO (+MONEY) */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px', textAlign: 'left' }}>
+      {/* Clean Header Row */}
       <div
         style={{
           display: 'flex',
-          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '14px',
-          paddingBottom: '2px',
+          gap: '12px',
+          flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
           {!isMobile && (
-            <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.025em' }}>
+            <h1 style={{ fontSize: '20px', fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
               Realocar Carga
             </h1>
           )}
@@ -223,105 +291,169 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
           onClick={() => onNavigate('warehouse')}
           style={{
             height: '36px',
-            padding: '0 16px',
-            borderRadius: 'var(--radius-pill)',
+            padding: '0 14px',
+            borderRadius: '10px',
             fontSize: '12.5px',
-            fontWeight: 500,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
+            fontWeight: 600,
+            width: isMobile ? '100%' : 'auto',
+            justifyContent: 'center',
           }}
         >
-          <MapPin size={13} color="var(--text-secondary)" />
+          <MapPin size={14} color="var(--text-secondary)" />
           <span>Ver Mapa do Galpão</span>
         </button>
       </div>
 
-      {/* Alerta de Sucesso Limpo */}
-      {isSuccess && (
+      {/* Monochrome Success Toast */}
+      {successMessage && (
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: '10px',
-            padding: '12px 18px',
+            padding: '12px 16px',
             borderRadius: '12px',
-            background: 'var(--color-success-bg)',
-            border: '1px solid var(--color-success-border)',
-            color: 'var(--color-success)',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-hover)',
+            color: 'var(--text-primary)',
             fontSize: '13px',
             fontWeight: 600,
           }}
         >
-          <Check size={16} />
-          <span>{successMessage}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Check size={15} />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px' }}
+            aria-label="Fechar"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      {/* 2. LAYOUT PRINCIPAL (2 COLUNAS Desktop, 1 COLUNA Tablet/Mobile) */}
-      <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.4fr) minmax(320px, 1fr)', gap: isMobile ? '14px' : '18px' }}>
-        {/* Formulário Principal de Transferência */}
-        <div className="card" style={{ padding: isMobile ? '16px' : '24px', borderRadius: isMobile ? '12px' : '16px', background: 'var(--bg-card)' }}>
-          <form onSubmit={handleConfirmRelocate} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            {/* 1. Buscar / Digitar Código ou Nome do Produto */}
+      {/* 2-Column Main Layout (Desktop) / 1-Column (Mobile & Tablet) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.15fr) minmax(320px, 1fr)',
+          gap: isMobile ? '14px' : '18px',
+          alignItems: 'start',
+        }}
+      >
+        {/* Left Card: Nova Transferência */}
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-light)',
+            borderRadius: '16px',
+            padding: isMobile ? '16px' : '22px',
+          }}
+        >
+          <h2 style={{ fontSize: '15px', fontWeight: 700, margin: '0 0 16px', color: 'var(--text-primary)' }}>
+            Nova Transferência
+          </h2>
+
+          <form onSubmit={handleConfirmRelocate} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* 1. Produto + Botão Câmera */}
             <div ref={searchContainerRef} style={{ position: 'relative' }}>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                1. Produto / Carga de Origem <span style={{ color: 'var(--helen-red)' }}>*</span>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                  marginBottom: '6px',
+                }}
+              >
+                Produto
               </label>
 
-              <div style={{ position: 'relative' }}>
-                <input
-                  type="text"
-                  placeholder="Digite o código (SKU) ou nome do produto para buscar..."
-                  value={searchQuery}
-                  onFocus={() => setIsSearchOpen(true)}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setIsSearchOpen(true);
-                  }}
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 36px 0 38px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontWeight: 500,
-                    fontSize: '13px',
-                    outline: 'none',
-                  }}
-                />
-                <Search
-                  size={15}
-                  color="var(--text-muted)"
-                  style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)' }}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setIsSearchOpen(false);
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                  <input
+                    type="text"
+                    placeholder="Buscar código, nome ou EAN..."
+                    value={searchQuery}
+                    onFocus={() => setIsSearchOpen(true)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setIsSearchOpen(true);
                     }}
                     style={{
-                      position: 'absolute',
-                      right: '10px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'transparent',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: 'var(--text-muted)',
-                      padding: '4px',
+                      width: '100%',
+                      height: '42px',
+                      padding: searchQuery ? '0 34px 0 36px' : '0 14px 0 36px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontWeight: 500,
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
                     }}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
+                  />
+                  <Search
+                    size={15}
+                    color="var(--text-muted)"
+                    style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setIsSearchOpen(false);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        right: '8px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--text-muted)',
+                        padding: '4px',
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioFeedback.unlock();
+                    setCameraFeedback(null);
+                    setIsCameraOpen(true);
+                  }}
+                  title="Ler código de barras com a câmera"
+                  aria-label="Ler código de barras com a câmera"
+                  style={{
+                    height: '42px',
+                    width: '42px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'var(--helen-black)',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Camera size={17} />
+                </button>
               </div>
 
-              {/* Dropdown de Resultados da Busca */}
+              {/* Autocomplete Dropdown */}
               {isSearchOpen && (
                 <div
                   style={{
@@ -332,7 +464,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-light)',
                     borderRadius: '12px',
-                    boxShadow: '0 12px 30px rgba(0, 0, 0, 0.12)',
+                    boxShadow: '0 12px 28px rgba(17, 24, 39, 0.12)',
                     zIndex: 50,
                     maxHeight: '260px',
                     overflowY: 'auto',
@@ -341,7 +473,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                 >
                   {matchingVariants.length === 0 ? (
                     <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center' }}>
-                      Nenhum produto encontrado com "{searchQuery}".
+                      Nenhum produto encontrado para "{searchQuery}".
                     </div>
                   ) : (
                     matchingVariants.map(({ product, variant }) => {
@@ -353,19 +485,18 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                           key={variant.id}
                           onClick={() => {
                             setSelectedVariantId(variant.id);
-                            setQty(variant.stock_units || 1);
+                            setQty(variant.stock_units || 12);
                             setSearchQuery('');
                             setIsSearchOpen(false);
                           }}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '12px',
-                            padding: '10px 12px',
+                            gap: '10px',
+                            padding: '9px 10px',
                             borderRadius: '8px',
                             background: isSelected ? 'var(--bg-surface-hover)' : 'transparent',
                             cursor: 'pointer',
-                            transition: 'background var(--transition-fast)',
                           }}
                           onMouseEnter={(e) => {
                             if (!isSelected) e.currentTarget.style.background = 'var(--bg-surface-hover)';
@@ -378,8 +509,8 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                             style={{
                               width: '36px',
                               height: '36px',
-                              borderRadius: '6px',
-                              background: 'var(--bg-surface)',
+                              borderRadius: '8px',
+                              background: 'var(--bg-surface-hover)',
                               border: '1px solid var(--border-light)',
                               display: 'flex',
                               alignItems: 'center',
@@ -391,21 +522,28 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                             {thumb ? (
                               <img src={thumb} alt={product.name_pt} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             ) : (
-                              <Package size={16} color="var(--text-muted)" />
+                              <Package size={15} color="var(--text-muted)" />
                             )}
                           </div>
 
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700, color: 'var(--helen-red)' }}>
-                                {variant.variant_sku}
-                              </span>
-                              <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                {product.name_pt}
-                              </span>
+                            <div
+                              style={{
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {product.name_pt}
                             </div>
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              Saldo: <strong>{(variant.stock_units || 0).toLocaleString('pt-BR')} un</strong> • {variant.warehouse_code || 'DEP1'} - Rua {variant.aisle || 'A'}-{variant.shelf || '01'}
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              <span style={{ fontFamily: 'var(--font-mono)' }}>{variant.variant_sku}</span>
+                              {' · '}
+                              {(variant.stock_units || 0).toLocaleString('pt-BR')} pç ·{' '}
+                              {variant.warehouse_code || 'DEP1'} · {variant.floor || 'P1'} · Rua {variant.aisle || 'A'}
                             </div>
                           </div>
                         </div>
@@ -416,20 +554,19 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
               )}
             </div>
 
-            {/* Cartão Profissional do Endereço Atual & Produto */}
+            {/* Selected Product Monochrome Summary Card */}
             {currentSelection && (
               <div
                 style={{
-                  padding: '16px',
+                  padding: '14px',
                   borderRadius: '12px',
-                  background: 'var(--bg-surface)',
+                  background: 'var(--bg-surface-hover)',
                   border: '1px solid var(--border-light)',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '14px',
+                  gap: '12px',
                 }}
               >
-                {/* Foto do Produto com Zoom */}
                 <div
                   onClick={() =>
                     currentImageUrl &&
@@ -439,10 +576,10 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       sku: currentSelection.variant.variant_sku,
                     })
                   }
-                  title={currentImageUrl ? 'Clique para expandir a foto' : undefined}
+                  title={currentImageUrl ? 'Ampliar foto' : undefined}
                   style={{
-                    width: '64px',
-                    height: '64px',
+                    width: '48px',
+                    height: '48px',
                     borderRadius: '10px',
                     border: '1px solid var(--border-light)',
                     background: 'var(--bg-card)',
@@ -467,10 +604,10 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                           position: 'absolute',
                           right: '2px',
                           bottom: '2px',
-                          width: '16px',
-                          height: '16px',
+                          width: '15px',
+                          height: '15px',
                           borderRadius: '4px',
-                          background: 'rgba(15, 23, 42, 0.65)',
+                          background: 'rgba(17, 24, 39, 0.65)',
                           color: '#FFFFFF',
                           display: 'flex',
                           alignItems: 'center',
@@ -478,132 +615,126 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                           pointerEvents: 'none',
                         }}
                       >
-                        <ZoomIn size={10} />
+                        <ZoomIn size={9} />
                       </div>
                     </>
                   ) : (
-                    <Package size={24} color="var(--text-muted)" />
+                    <Package size={20} color="var(--text-muted)" />
                   )}
                 </div>
 
-                {/* Dados Técnicos e Endereço */}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        padding: '2px 6px',
-                        borderRadius: '4px',
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border-light)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
+                  <div
+                    style={{
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {currentSelection.product.name_pt}
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
                       {currentSelection.variant.variant_sku}
                     </span>
-                    <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {currentSelection.product.name_pt}
-                    </span>
-                    {currentSelection.variant.collection_code && (
-                      <HashtagSwatch
-                        collectionCode={currentSelection.variant.collection_code}
-                        colorCode={currentSelection.variant.color_code}
-                        hexColor={currentSelection.variant.hex_color}
-                        size="sm"
-                      />
-                    )}
+                    {' · '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {(currentSelection.variant.stock_units || 0).toLocaleString('pt-BR')} pç
+                    </strong>
+                    {currentSelection.variant.boxes_count ? ` (${currentSelection.variant.boxes_count} cx)` : ''}
                   </div>
-
-                  {/* Descrição / Detalhe do Produto */}
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.4 }}>
-                    {currentSelection.variant.aroma_flavor ||
-                      currentSelection.variant.packaging_info ||
-                      currentSelection.product.category ||
-                      'Produto catalogado no estoque'}
-                  </div>
-
-                  {/* Localização e Saldo Atual */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', fontSize: '11.5px', flexWrap: 'wrap' }}>
-                    <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Endereço Atual:</span>
-                    <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{currentOriginLocation}</span>
-                    <span style={{ color: 'var(--border-hover)' }}>•</span>
-                    <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Saldo:</span>
-                    <span style={{ color: '#10B981', fontWeight: 700 }}>
-                      {(currentSelection.variant.stock_units || 0).toLocaleString('pt-BR')} peças
-                    </span>
-                    {currentSelection.variant.boxes_count ? (
-                      <span style={{ color: 'var(--text-muted)' }}>({currentSelection.variant.boxes_count} cx)</span>
-                    ) : null}
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      color: 'var(--text-muted)',
+                      marginTop: '4px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <span>Origem:</span>
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{currentOriginLocation}</strong>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* 2. Coordenadas de Destino */}
-            <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
-                2. Destino da Carga <span style={{ color: 'var(--helen-red)' }}>*</span>
-              </label>
+            {/* 2. Destino */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: 'var(--text-secondary)',
+                    marginBottom: '6px',
+                  }}
+                >
+                  Destino
+                </label>
 
-              {/* Seletor Pílula de Galpão de Destino */}
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  background: 'var(--bg-surface-hover)',
-                  padding: '4px',
-                  borderRadius: 'var(--radius-pill)',
-                  border: '1px solid var(--border-light)',
-                  gap: '2px',
-                  marginBottom: '14px',
-                  width: 'fit-content',
-                }}
-              >
-                {warehouses.map((wh) => {
-                  const isActive = wh.code === destWarehouseCode;
-                  return (
-                    <button
-                      key={wh.id}
-                      type="button"
-                      onClick={() => {
-                        setDestWarehouseCode(wh.code);
-                        const nextFloors = storageFloors.filter((f) => f.warehouse_code === wh.code);
-                        const nextFl = nextFloors[0]?.code || 'P1';
-                        setDestFloorCode(nextFl);
-                        const nextAisles = storageAisles.filter(
-                          (a) => a.warehouse_code === wh.code && (a.floor_code || 'P1') === nextFl
-                        );
-                        if (nextAisles[0]) setDestAisleCode(nextAisles[0].code);
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 14px',
-                        fontSize: '12px',
-                        fontWeight: isActive ? 600 : 500,
-                        borderRadius: 'var(--radius-pill)',
-                        border: 'none',
-                        background: isActive ? 'var(--helen-black)' : 'transparent',
-                        color: isActive ? '#FFFFFF' : 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        transition: 'all var(--transition-fast)',
-                      }}
-                    >
-                      <Building2 size={13} />
-                      <span>{wh.name || wh.code}</span>
-                    </button>
-                  );
-                })}
+                <div
+                  className="hb-hide-scrollbar"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    overflowX: 'auto',
+                    paddingBottom: '2px',
+                  }}
+                >
+                  {warehouses.map((wh) => {
+                    const isActive = wh.code === destWarehouseCode;
+                    return (
+                      <button
+                        key={wh.id}
+                        type="button"
+                        onClick={() => {
+                          setDestWarehouseCode(wh.code);
+                          const nextFloors = storageFloors.filter((f) => f.warehouse_code === wh.code);
+                          const nextFl = nextFloors[0]?.code || 'P1';
+                          setDestFloorCode(nextFl);
+                          const nextAisles = storageAisles.filter(
+                            (a) => a.warehouse_code === wh.code && (a.floor_code || 'P1') === nextFl
+                          );
+                          if (nextAisles[0]) setDestAisleCode(nextAisles[0].code);
+                        }}
+                        style={{
+                          padding: '7px 14px',
+                          fontSize: '12.5px',
+                          fontWeight: isActive ? 600 : 500,
+                          borderRadius: '10px',
+                          border: isActive ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
+                          background: isActive ? 'var(--helen-black)' : 'var(--bg-card)',
+                          color: isActive ? '#FFFFFF' : 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {wh.name || wh.code}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Grid: Piso / Andar + Rua */}
-              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
-                {/* Piso / Andar */}
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      marginBottom: '5px',
+                    }}
+                  >
                     Piso / Andar
                   </label>
                   <div style={{ position: 'relative' }}>
@@ -620,7 +751,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       style={{
                         width: '100%',
                         height: '42px',
-                        padding: '0 30px 0 12px',
+                        padding: '0 32px 0 12px',
                         borderRadius: '10px',
                         border: '1px solid var(--border-light)',
                         background: 'var(--bg-input)',
@@ -642,14 +773,21 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                     <ChevronDown
                       size={14}
                       color="var(--text-muted)"
-                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                      style={{ position: 'absolute', right: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                     />
                   </div>
                 </div>
 
-                {/* Rua */}
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      marginBottom: '5px',
+                    }}
+                  >
                     Rua
                   </label>
                   <div style={{ position: 'relative' }}>
@@ -659,7 +797,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       style={{
                         width: '100%',
                         height: '42px',
-                        padding: '0 30px 0 12px',
+                        padding: '0 32px 0 12px',
                         borderRadius: '10px',
                         border: '1px solid var(--border-light)',
                         background: 'var(--bg-input)',
@@ -677,7 +815,8 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       ) : (
                         availableAisles.map((a) => (
                           <option key={a.id} value={a.code}>
-                            {a.name || `Rua ${a.code}`}{a.description ? ` · ${a.description}` : ''}
+                            {a.name || `Rua ${a.code}`}
+                            {a.description ? ` · ${a.description}` : ''}
                           </option>
                         ))
                       )}
@@ -685,27 +824,36 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                     <ChevronDown
                       size={14}
                       color="var(--text-muted)"
-                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                      style={{ position: 'absolute', right: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* 3. Quantidade a Transferir */}
+            {/* 3. Quantidade + Atalhos Rápidos (12 / 24 / Tudo) */}
             <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                3. Quantidade em Peças
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                  marginBottom: '6px',
+                }}
+              >
+                Quantidade (peças)
               </label>
-              <div style={{ maxWidth: '240px' }}>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <input
                   type="number"
                   min="1"
-                  max={currentSelection?.variant.stock_units || 999999}
+                  max={maxStock}
                   value={qty}
                   onChange={(e) => setQty(Math.max(1, Number(e.target.value)))}
                   style={{
-                    width: '100%',
+                    width: isMobile ? '120px' : '150px',
                     height: '42px',
                     padding: '0 14px',
                     borderRadius: '10px',
@@ -713,85 +861,161 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                     background: 'var(--bg-input)',
                     color: 'var(--text-primary)',
                     fontFamily: 'var(--font-mono)',
-                    fontWeight: 600,
-                    fontSize: '13.5px',
+                    fontWeight: 700,
+                    fontSize: isMobile ? '16px' : '14px',
                     outline: 'none',
                   }}
                 />
+
+                {[
+                  { label: '12', value: Math.min(12, maxStock) },
+                  { label: '24', value: Math.min(24, maxStock) },
+                  { label: 'Tudo', value: maxStock },
+                ].map((preset) => {
+                  const active = qty === preset.value;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setQty(preset.value)}
+                      style={{
+                        height: '42px',
+                        padding: '0 14px',
+                        borderRadius: '10px',
+                        border: active ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                        color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Ações no Rodapé do Form */}
-            <div style={{ paddingTop: '16px', borderTop: '1px solid var(--border-light)', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={onGoBack}
-                style={{ height: '40px', padding: '0 20px', borderRadius: 'var(--radius-pill)', fontSize: '13px' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                style={{
-                  height: '40px',
-                  padding: '0 24px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '13px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'var(--helen-black)',
-                }}
-              >
-                <ArrowRightLeft size={14} />
-                <span>Confirmar Transferência</span>
-              </button>
-            </div>
+            {/* Primary Confirm CTA */}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{
+                width: '100%',
+                height: '44px',
+                borderRadius: '10px',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                justifyContent: 'center',
+                marginTop: '4px',
+              }}
+            >
+              <ArrowRightLeft size={15} />
+              <span>Confirmar Transferência</span>
+            </button>
           </form>
         </div>
 
-        {/* Coluna Direita: Histórico Limpo de Transferências */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {/* Histórico Limpo de Transferências */}
-          <div className="card" style={{ padding: '20px', borderRadius: '16px', background: 'var(--bg-card)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>
-              <History size={15} color="var(--text-muted)" />
-              <h3 style={{ fontSize: '14px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
-                Últimas Transferências
-              </h3>
-            </div>
+        {/* Right Card: Transferências Recentes */}
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-light)',
+            borderRadius: '16px',
+            padding: isMobile ? '16px' : '22px',
+          }}
+        >
+          <h2 style={{ fontSize: '15px', fontWeight: 700, margin: '0 0 14px', color: 'var(--text-primary)' }}>
+            Transferências Recentes
+          </h2>
 
-            {recentRelocations.length === 0 ? (
-              <div style={{ padding: '16px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12px' }}>
-                Nenhuma transferência registrada nesta sessão.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {recentRelocations.map((log) => (
-                  <div
-                    key={log.id}
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '10px',
-                      background: 'var(--bg-surface)',
-                      border: '1px solid var(--border-light)',
-                      fontSize: '12px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{log.user_name}</span>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '10.5px' }}>{log.created_at}</span>
+          {sessionTransfers.length === 0 && recentLogRelocations.length === 0 ? (
+            <div style={{ padding: '28px 12px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+              Nenhuma transferência registrada ainda.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {sessionTransfers.map((tr) => (
+                <div
+                  key={tr.id}
+                  style={{
+                    padding: '12px 0',
+                    borderBottom: '1px solid var(--border-light)',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        color: 'var(--text-primary)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {tr.productName}
                     </div>
-                    <div style={{ color: 'var(--text-secondary)', marginTop: '3px', fontSize: '11.5px', lineHeight: 1.4 }}>
-                      {log.details}
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '11.5px',
+                        color: 'var(--text-secondary)',
+                        marginTop: '4px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>{tr.origin}</span>
+                      <ArrowRight size={11} color="var(--text-muted)" />
+                      <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{tr.destination}</strong>
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                      {tr.operator} · {tr.time}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      fontVariantNumeric: 'tabular-nums',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {tr.qty.toLocaleString('pt-BR')} pç
+                  </span>
+                </div>
+              ))}
+
+              {recentLogRelocations.map((log, idx) => (
+                <div
+                  key={log.id}
+                  style={{
+                    padding: '12px 0',
+                    borderBottom: idx === recentLogRelocations.length - 1 ? 'none' : '1px solid var(--border-light)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                  }}
+                >
+                  <div style={{ fontSize: '12.5px', fontWeight: 500, color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                    {log.details}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    {log.user_name} · {log.created_at}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -803,7 +1027,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            backgroundColor: 'rgba(17, 24, 39, 0.72)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -816,7 +1040,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
             className="card"
             onClick={(e) => e.stopPropagation()}
             style={{
-              maxWidth: '560px',
+              maxWidth: '520px',
               width: '100%',
               padding: '20px',
               borderRadius: '16px',
@@ -826,8 +1050,8 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
               textAlign: 'left',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+              <div style={{ minWidth: 0 }}>
                 <span
                   style={{
                     fontFamily: 'var(--font-mono)',
@@ -847,9 +1071,20 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
               </div>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
                 onClick={() => setPreviewImage(null)}
-                style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-light)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
               >
                 <X size={16} />
               </button>
@@ -858,7 +1093,7 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
             <div
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
+                background: 'var(--bg-surface-hover)',
                 borderRadius: '12px',
                 border: '1px solid var(--border-light)',
                 padding: '12px',
@@ -870,17 +1105,22 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
               <img
                 src={previewImage.url}
                 alt={previewImage.name}
-                style={{
-                  width: '100%',
-                  maxHeight: '480px',
-                  objectFit: 'contain',
-                  borderRadius: '8px',
-                }}
+                style={{ width: '100%', maxHeight: '440px', objectFit: 'contain', borderRadius: '8px' }}
               />
             </div>
           </div>
         </div>
       )}
+
+      {/* Câmera para Selecionar Produto na Realocação */}
+      <CameraBarcodeScannerModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={handleCameraDetected}
+        mode="lookup"
+        subtitle="Ler Produto para Realocar"
+        feedback={cameraFeedback}
+      />
     </div>
   );
 };

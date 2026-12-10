@@ -50,17 +50,17 @@ const formatShortUserName = (name?: string): string => {
   return name.replace(/\s*\(.*?\)\s*/g, '').split(' ').slice(0, 2).join(' ');
 };
 
-interface KanbanColumnConfig {
+interface StatusTabConfig {
   status: OrderStatus;
   title: string;
-  dotColor: string;
+  shortTitle: string;
 }
 
-const KANBAN_COLUMNS: KanbanColumnConfig[] = [
-  { status: 'PENDING', title: 'Pendentes', dotColor: '#F59E0B' },
-  { status: 'PICKING', title: 'Em Separação', dotColor: 'var(--helen-red)' },
-  { status: 'CHECKED', title: 'Conferidos', dotColor: '#10B981' },
-  { status: 'DISPATCHED', title: 'Expedidos', dotColor: '#9CA3AF' },
+const STATUS_TABS: StatusTabConfig[] = [
+  { status: 'PENDING', title: 'Pendentes', shortTitle: 'Pendentes' },
+  { status: 'PICKING', title: 'Em Separação', shortTitle: 'Separação' },
+  { status: 'CHECKED', title: 'Conferidos', shortTitle: 'Conferidos' },
+  { status: 'DISPATCHED', title: 'Expedidos', shortTitle: 'Expedidos' },
 ];
 
 const STATUS_FLOW: OrderStatus[] = ['PENDING', 'PICKING', 'CHECKED', 'DISPATCHED'];
@@ -79,15 +79,22 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const isAdmin = currentUser?.role === 'ADMIN';
 
   const [selectedChannel, setSelectedChannel] = useState<'SHOPEE' | 'KYTE' | 'ALL'>('ALL');
-  const [mobileActiveStatus, setMobileActiveStatus] = useState<OrderStatus>('PENDING');
+  const [activeStatus, setActiveStatus] = useState<OrderStatus>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
   const [isKyteModalOpen, setIsKyteModalOpen] = useState(false);
-  const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<OrderStatus | null>(null);
   const [selectedOrderModalId, setSelectedOrderModalId] = useState<string | null>(null);
   const [selectedOperator, setSelectedOperator] = useState<string>('ALL');
   const location = useLocation();
   const [successToast, setSuccessToast] = useState<string | null>(location.state?.successMessage || null);
+
+  useEffect(() => {
+    if (!selectedOrderModalId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedOrderModalId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedOrderModalId]);
 
   useEffect(() => {
     if (location.state?.successMessage) {
@@ -375,17 +382,22 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       .sort((a, b) => parseOrderTimeScore(a.created_at) - parseOrderTimeScore(b.created_at));
   }, [orders, searchQuery, selectedChannel, selectedOperator]);
 
+  const activeStatusOrders = useMemo(
+    () => filteredOrders.filter((o) => o.status === activeStatus),
+    [filteredOrders, activeStatus]
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Professional Success Banner (when redirected from picking terminal) */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px' }}>
+      {/* Clean Monochrome Success Banner */}
       {successToast && (
         <div
           style={{
-            padding: '12px 18px',
+            padding: '12px 16px',
             borderRadius: '12px',
-            background: 'var(--color-success-bg)',
-            border: '1px solid var(--color-success-border)',
-            color: 'var(--color-success)',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-hover)',
+            color: 'var(--text-primary)',
             fontWeight: 600,
             fontSize: '13px',
             display: 'flex',
@@ -395,44 +407,61 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle2 size={16} />
+            <CheckCircle2 size={15} color="var(--text-primary)" />
             <span>{successToast}</span>
           </div>
           <button
             type="button"
-            className="btn btn-ghost"
             onClick={() => setSuccessToast(null)}
-            style={{ padding: '2px', height: '24px', width: '24px', color: 'inherit', cursor: 'pointer' }}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              padding: '2px',
+              height: '24px',
+              width: '24px',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            aria-label="Fechar aviso"
           >
             <X size={14} />
           </button>
         </div>
       )}
 
-      {/* Clean Top Bar: Channel Pill Tabs + Search + Kyte Import */}
+      {/* Clean Borderless Top Controls Row */}
       <div
-        className="card"
         style={{
-          padding: isMobile ? '16px' : isTablet ? '16px 18px' : '16px 20px',
           display: 'flex',
           flexDirection: isMobile ? 'column' : 'row',
-          flexWrap: isMobile ? 'nowrap' : isTablet ? 'wrap' : 'nowrap',
+          flexWrap: isTablet ? 'wrap' : 'nowrap',
           alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: isMobile ? '12px' : '12px',
-          borderRadius: isMobile ? '14px' : '16px',
+          gap: '10px',
         }}
       >
-        {/* Left: Channel Selector Pills (+ compact Kyte button on mobile) */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexShrink: 0, minWidth: 0 }}>
+        {/* Left: Back (optional) + Monochrome Segmented Channel Control + Mobile +Kyte */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            flexShrink: 0,
+            minWidth: 0,
+          }}
+        >
           {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
 
           <div
             className="hb-hide-scrollbar"
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
-              background: 'var(--bg-surface-hover)',
+              background: 'var(--bg-card)',
               padding: '3px',
               borderRadius: 'var(--radius-pill)',
               border: '1px solid var(--border-light)',
@@ -441,90 +470,40 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               maxWidth: '100%',
             }}
           >
-            <button
-              type="button"
-              onClick={() => setSelectedChannel('SHOPEE')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: isMobile ? '6px 11px' : '7px 16px',
-                fontSize: isMobile ? '12px' : '13px',
-                fontWeight: selectedChannel === 'SHOPEE' ? 700 : 500,
-                borderRadius: 'var(--radius-pill)',
-                border: 'none',
-                background: selectedChannel === 'SHOPEE' ? 'var(--helen-black)' : 'transparent',
-                color: selectedChannel === 'SHOPEE' ? '#FFFFFF' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <span
-                style={{
-                  width: '6px',
-                  height: '6px',
-                  borderRadius: '50%',
-                  backgroundColor: '#EE4D2D',
-                }}
-              />
-              <span>Shopee</span>
-              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{shopeeCount}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedChannel('KYTE')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: isMobile ? '6px 11px' : '7px 16px',
-                fontSize: isMobile ? '12px' : '13px',
-                fontWeight: selectedChannel === 'KYTE' ? 700 : 500,
-                borderRadius: 'var(--radius-pill)',
-                border: 'none',
-                background: selectedChannel === 'KYTE' ? 'var(--helen-black)' : 'transparent',
-                color: selectedChannel === 'KYTE' ? '#FFFFFF' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <span
-                style={{
-                  width: '6px',
-                  height: '6px',
-                  borderRadius: '50%',
-                  backgroundColor: '#10B981',
-                }}
-              />
-              <span>Kyte</span>
-              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{kyteCount}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedChannel('ALL')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: isMobile ? '6px 11px' : '7px 16px',
-                fontSize: isMobile ? '12px' : '13px',
-                fontWeight: selectedChannel === 'ALL' ? 700 : 500,
-                borderRadius: 'var(--radius-pill)',
-                border: 'none',
-                background: selectedChannel === 'ALL' ? 'var(--helen-black)' : 'transparent',
-                color: selectedChannel === 'ALL' ? '#FFFFFF' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <span>Todos</span>
-              <span style={{ opacity: 0.7, fontSize: '11.5px' }}>{orders.length}</span>
-            </button>
+            {[
+              { id: 'ALL' as const, label: 'Todos', count: orders.length },
+              { id: 'SHOPEE' as const, label: 'Shopee', count: shopeeCount },
+              { id: 'KYTE' as const, label: 'Kyte', count: kyteCount },
+            ].map((ch) => {
+              const active = selectedChannel === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => setSelectedChannel(ch.id)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: isMobile ? '6px 11px' : '6px 14px',
+                    fontSize: isMobile ? '12px' : '12.5px',
+                    fontWeight: active ? 600 : 500,
+                    borderRadius: 'var(--radius-pill)',
+                    border: 'none',
+                    background: active ? 'var(--helen-black)' : 'transparent',
+                    color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    transition: 'all var(--transition-fast)',
+                  }}
+                >
+                  <span>{ch.label}</span>
+                  <span style={{ opacity: active ? 0.78 : 0.65, fontSize: '11px', fontVariantNumeric: 'tabular-nums' }}>
+                    {ch.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {isMobile && (
@@ -533,9 +512,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               className="btn btn-primary"
               onClick={() => setIsKyteModalOpen(true)}
               style={{
-                minHeight: '38px',
-                padding: '0 14px',
-                borderRadius: 'var(--radius-pill)',
+                height: '36px',
+                padding: '0 13px',
+                borderRadius: '10px',
                 fontSize: '12.5px',
                 fontWeight: 600,
                 flexShrink: 0,
@@ -548,7 +527,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           )}
         </div>
 
-        {/* Right: Operator Filter & Search */}
+        {/* Right: Search + Operator Filter + Desktop Importar Kyte */}
         <div
           style={{
             display: 'flex',
@@ -560,7 +539,31 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             flexWrap: isMobile || isTablet ? 'wrap' : 'nowrap',
           }}
         >
-          {/* Operator Filter Selector */}
+          <div style={{ position: 'relative', flex: isMobile ? '1 1 180px' : '1 1 220px', maxWidth: isMobile ? '100%' : '300px', minWidth: '150px' }}>
+            <input
+              type="text"
+              placeholder="Buscar pedido ou cliente..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%',
+                height: '38px',
+                padding: '0 12px 0 34px',
+                borderRadius: '10px',
+                border: '1px solid var(--border-light)',
+                background: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                fontSize: isMobile ? '16px' : '13px',
+                outline: 'none',
+              }}
+            />
+            <Search
+              size={14}
+              color="var(--text-muted)"
+              style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+            />
+          </div>
+
           <div style={{ position: 'relative', flex: isMobile ? '1 1 140px' : '0 0 auto' }}>
             <select
               value={selectedOperator}
@@ -568,13 +571,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               style={{
                 width: isMobile ? '100%' : 'auto',
                 height: '38px',
-                padding: '0 14px 0 32px',
-                borderRadius: 'var(--radius-pill)',
+                padding: '0 12px 0 32px',
+                borderRadius: '10px',
                 border: '1px solid var(--border-light)',
-                background: selectedOperator !== 'ALL' ? 'var(--bg-surface)' : 'var(--bg-input)',
+                background: 'var(--bg-card)',
                 color: selectedOperator !== 'ALL' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: '12px',
-                fontWeight: selectedOperator !== 'ALL' ? 700 : 500,
+                fontSize: isMobile ? '14px' : '12.5px',
+                fontWeight: selectedOperator !== 'ALL' ? 600 : 500,
                 outline: 'none',
                 cursor: 'pointer',
               }}
@@ -591,33 +594,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             <UserIcon
               size={13}
               color={selectedOperator !== 'ALL' ? 'var(--text-primary)' : 'var(--text-muted)'}
-              style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-            />
-          </div>
-
-          {/* Minimal Pill Search */}
-          <div style={{ position: 'relative', flex: isMobile ? '1 1 160px' : '1 1 200px', maxWidth: isMobile ? '100%' : '300px', minWidth: '140px' }}>
-            <input
-              type="text"
-              placeholder="Buscar pedido ou cliente..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                height: '38px',
-                padding: '0 14px 0 34px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1px solid var(--border-light)',
-                background: 'var(--bg-input)',
-                color: 'var(--text-primary)',
-                fontSize: '12.5px',
-                outline: 'none',
-              }}
-            />
-            <Search
-              size={13}
-              color="var(--text-muted)"
-              style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)' }}
+              style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
             />
           </div>
 
@@ -628,8 +605,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               onClick={() => setIsKyteModalOpen(true)}
               style={{
                 height: '38px',
-                padding: '0 16px',
-                borderRadius: 'var(--radius-pill)',
+                padding: '0 15px',
+                borderRadius: '10px',
                 fontSize: '12.5px',
                 fontWeight: 600,
                 flexShrink: 0,
@@ -637,7 +614,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               }}
             >
               <Receipt size={14} />
-              <span>Importar Kyte</span>
+              <span>+ Importar Kyte</span>
             </button>
           )}
         </div>
@@ -646,12 +623,11 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       {/* Active Locked Order Banner (1 pedido por vez) */}
       {userActivePickingOrder && (
         <div
-          className="card"
           style={{
-            padding: isMobile ? '12px 14px' : '12px 18px',
+            padding: isMobile ? '12px 14px' : '12px 16px',
             borderRadius: '14px',
             border: '1px solid var(--border-hover)',
-            background: 'var(--bg-surface-hover)',
+            background: 'var(--bg-card)',
             display: 'flex',
             flexDirection: isMobile ? 'column' : 'row',
             alignItems: isMobile ? 'stretch' : 'center',
@@ -664,7 +640,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               style={{
                 width: '32px',
                 height: '32px',
-                borderRadius: '9999px',
+                borderRadius: '9px',
                 background: 'var(--helen-black)',
                 color: '#FFFFFF',
                 display: 'flex',
@@ -679,8 +655,17 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
                 Em separação: {userActivePickingOrder.order_number}
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {userActivePickingOrder.customer_name} · {userActivePickingOrder.scanned_items}/{userActivePickingOrder.total_items} conferidos
+              <div
+                style={{
+                  fontSize: '12px',
+                  color: 'var(--text-secondary)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {userActivePickingOrder.customer_name} · {userActivePickingOrder.scanned_items}/
+                {userActivePickingOrder.total_items} conferidos
               </div>
             </div>
           </div>
@@ -690,8 +675,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             className="btn btn-primary"
             onClick={() => handleOpenPickingTerminal(userActivePickingOrder)}
             style={{
-              minHeight: '38px',
-              padding: '0 16px',
+              height: '36px',
+              padding: '0 15px',
               borderRadius: '10px',
               fontSize: '12.5px',
               fontWeight: 600,
@@ -710,7 +695,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           style={{
             padding: '10px 14px',
             borderRadius: '10px',
-            background: 'var(--bg-surface-hover)',
+            background: 'var(--bg-card)',
             border: '1px solid var(--border-hover)',
             color: 'var(--text-primary)',
             fontSize: '12.5px',
@@ -733,566 +718,495 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         </div>
       )}
 
-      {/* Mobile Status Tabs (replaces 4-column horizontal Kanban on phones) */}
-      {isMobile && (
-        <div
-          className="hb-hide-scrollbar"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            overflowX: 'auto',
-            paddingBottom: '2px',
-          }}
-        >
-          {KANBAN_COLUMNS.map((col) => {
-            const count = filteredOrders.filter((o) => o.status === col.status).length;
-            const active = mobileActiveStatus === col.status;
-            const shortTitle = col.status === 'PICKING' ? 'Separação' : col.title;
-            return (
-              <button
-                key={col.status}
-                type="button"
-                onClick={() => setMobileActiveStatus(col.status)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 14px',
-                  borderRadius: 'var(--radius-pill)',
-                  border: active ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
-                  background: active ? 'var(--helen-black)' : 'var(--bg-card)',
-                  color: active ? '#FFFFFF' : 'var(--text-secondary)',
-                  fontSize: '12.5px',
-                  fontWeight: active ? 700 : 500,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                  cursor: 'pointer',
-                }}
-              >
-                <span
-                  style={{
-                    width: '6px',
-                    height: '6px',
-                    borderRadius: '50%',
-                    backgroundColor: col.dotColor,
-                  }}
-                />
-                <span>{shortTitle}</span>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    opacity: active ? 0.85 : 0.7,
-                  }}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Clean Kanban Columns (Desktop 4 cols, Tablet 2 cols, Mobile 1 active status list) */}
+      {/* Unified Underline Status Tabs (Desktop & Mobile — 100% monochrome) */}
       <div
+        className="hb-hide-scrollbar"
         style={{
-          display: 'grid',
-          gridTemplateColumns: isMobile
-            ? '1fr'
-            : isTablet
-            ? 'repeat(2, minmax(0, 1fr))'
-            : 'repeat(4, minmax(250px, 1fr))',
-          gap: isMobile ? '10px' : '14px',
-          overflowX: isMobile || isTablet ? 'visible' : 'auto',
-          paddingBottom: '8px',
-          alignItems: 'flex-start',
+          display: 'flex',
+          alignItems: 'center',
+          gap: isMobile ? '18px' : '26px',
+          borderBottom: '1px solid var(--border-light)',
+          overflowX: 'auto',
+          paddingTop: '2px',
         }}
       >
-        {KANBAN_COLUMNS.filter((col) => !isMobile || col.status === mobileActiveStatus).map((col) => {
-          const colOrders = filteredOrders.filter((o) => o.status === col.status);
-          const isDragOver = dragOverCol === col.status;
-
+        {STATUS_TABS.map((tab) => {
+          const count = filteredOrders.filter((o) => o.status === tab.status).length;
+          const active = activeStatus === tab.status;
           return (
-            <div
-              key={col.status}
-              onDragOver={(e) => {
-                e.preventDefault();
-                if (dragOverCol !== col.status) setDragOverCol(col.status);
-              }}
-              onDragLeave={() => setDragOverCol(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOverCol(null);
-                if (draggedOrderId) {
-                  handleMoveOrderStatus(draggedOrderId, col.status);
-                  setDraggedOrderId(null);
-                }
-              }}
+            <button
+              key={tab.status}
+              type="button"
+              onClick={() => setActiveStatus(tab.status)}
               style={{
-                background: isMobile ? 'transparent' : isDragOver ? 'var(--bg-surface-hover)' : 'var(--bg-surface)',
-                border: isMobile ? 'none' : isDragOver ? '1.5px dashed var(--border-hover)' : '1px solid var(--border-light)',
-                borderRadius: isMobile ? '0' : 'var(--radius-card)',
-                padding: isMobile ? '0' : '12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px',
-                minHeight: isMobile ? 'auto' : '480px',
-                transition: 'all var(--transition-fast)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                padding: '0 2px 11px',
+                border: 'none',
+                borderBottom: active ? '2px solid var(--helen-black)' : '2px solid transparent',
+                marginBottom: '-1px',
+                background: 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                fontSize: isMobile ? '13px' : '13.5px',
+                fontWeight: active ? 700 : 500,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                cursor: 'pointer',
+                transition: 'color var(--transition-fast), border-color var(--transition-fast)',
               }}
             >
-              {/* Minimal Column Header (hidden on mobile since status tabs already show it) */}
-              {!isMobile && (
-              <div
+              <span>{isMobile ? tab.shortTitle : tab.title}</span>
+              <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '2px 4px 6px',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                  background: active ? 'var(--bg-surface-hover)' : 'transparent',
+                  padding: active ? '1px 7px' : '0',
+                  borderRadius: '9999px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                  <span
-                    style={{
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      backgroundColor: col.dotColor,
-                    }}
-                  />
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Monochrome Receipt Grid (3 cols Desktop, 2 cols Tablet, 1 col Mobile) */}
+      {activeStatusOrders.length === 0 ? (
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-light)',
+            borderRadius: '14px',
+            padding: '48px 20px',
+            textAlign: 'center',
+            color: 'var(--text-muted)',
+            fontSize: '13px',
+          }}
+        >
+          Nenhum pedido nesta etapa.
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: isMobile
+              ? '1fr'
+              : isTablet
+              ? 'repeat(2, minmax(0, 1fr))'
+              : 'repeat(3, minmax(0, 1fr))',
+            gap: isMobile ? '12px' : '14px',
+            alignItems: 'stretch',
+          }}
+        >
+          {activeStatusOrders.map((ord, index) => {
+            const isLocked = isOrderLockedForUser(ord);
+            const statusIdx = STATUS_FLOW.indexOf(ord.status);
+            const prevStatus = statusIdx > 0 ? STATUS_FLOW[statusIdx - 1] : null;
+            const nextStatus = statusIdx < STATUS_FLOW.length - 1 ? STATUS_FLOW[statusIdx + 1] : null;
+
+            return (
+              <div
+                key={ord.id}
+                onClick={() => setSelectedOrderModalId(ord.id)}
+                style={{
+                  padding: '16px',
+                  borderRadius: '14px',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-light)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  cursor: 'pointer',
+                  opacity: isLocked ? 0.78 : 1,
+                  transition: 'border-color var(--transition-fast)',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = 'var(--border-hover)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = 'var(--border-light)';
+                }}
+              >
+                {/* Row 1: Queue # + Order Code + Subtle Channel Tag + Short Time */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        color: index === 0 ? '#FFFFFF' : 'var(--text-secondary)',
+                        background: index === 0 ? 'var(--helen-black)' : 'var(--bg-surface-hover)',
+                        padding: '2px 7px',
+                        borderRadius: '6px',
+                        flexShrink: 0,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {index + 1}º
+                    </span>
+
+                    <span
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        fontFamily: 'var(--font-mono)',
+                        color: 'var(--text-primary)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {ord.order_number}
+                    </span>
+
+                    {selectedChannel === 'ALL' && (
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 600,
+                          color: 'var(--text-secondary)',
+                          background: 'var(--bg-surface-hover)',
+                          border: '1px solid var(--border-light)',
+                          padding: '1px 6px',
+                          borderRadius: '5px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {ord.channel === 'SHOPEE' ? 'Shopee' : 'Kyte'}
+                      </span>
+                    )}
+                  </div>
+
                   <span
                     style={{
                       fontSize: '11.5px',
-                      fontWeight: 700,
-                      color: 'var(--text-secondary)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px',
+                      color: 'var(--text-muted)',
+                      fontWeight: 500,
+                      fontVariantNumeric: 'tabular-nums',
+                      flexShrink: 0,
                     }}
                   >
-                    {col.title}
+                    {formatShortTime(ord.created_at)}
                   </span>
                 </div>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: 'var(--text-muted)',
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border-light)',
-                    padding: '1px 7px',
-                    borderRadius: 'var(--radius-pill)',
-                  }}
-                >
-                  {colOrders.length}
-                </span>
-              </div>
-              )}
 
-              {/* Comandas List */}
-              {colOrders.length === 0 ? (
+                {/* Row 2: Customer Name */}
                 <div
                   style={{
-                    flex: 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '11.5px',
-                    color: 'var(--text-muted)',
-                    opacity: 0.6,
-                    minHeight: '140px',
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    color: 'var(--text-primary)',
+                    lineHeight: 1.3,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
                   }}
                 >
-                  Sem pedidos
+                  {ord.customer_name}
                 </div>
-              ) : (
-                colOrders.map((ord, index) => {
-                  const isLocked = isOrderLockedForUser(ord);
-                  const statusIdx = STATUS_FLOW.indexOf(ord.status);
-                  const prevStatus = statusIdx > 0 ? STATUS_FLOW[statusIdx - 1] : null;
-                  const nextStatus = statusIdx < STATUS_FLOW.length - 1 ? STATUS_FLOW[statusIdx + 1] : null;
 
-                  return (
+                {/* Operator / Divergence meta strip */}
+                {(ord.assigned_to_name || ord.status === 'PICKING' || ord.has_divergence) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    {(ord.status === 'PICKING' || ord.assigned_to_name) && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '11px',
+                          color: 'var(--text-secondary)',
+                          background: 'var(--bg-surface-hover)',
+                          border: '1px solid var(--border-light)',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                        }}
+                      >
+                        <UserIcon size={11} color="var(--text-muted)" />
+                        <span>
+                          {ord.status === 'CHECKED'
+                            ? 'Conferido: '
+                            : ord.status === 'PICKING'
+                            ? 'Separador: '
+                            : 'Atribuído: '}
+                          <strong style={{ color: 'var(--text-primary)' }}>
+                            {formatShortUserName(ord.assigned_to_name) || 'Operador'}
+                          </strong>
+                        </span>
+                      </span>
+                    )}
+
+                    {ord.has_divergence && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          background: 'var(--bg-surface-hover)',
+                          border: '1px solid var(--border-hover)',
+                          color: 'var(--text-primary)',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                        }}
+                      >
+                        <ShieldAlert size={11} color="var(--text-secondary)" />
+                        <span>{ord.divergences?.length || 1} divergência(s)</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Row 3: Monochrome Receipt Items List */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                    paddingTop: '10px',
+                    borderTop: '1px dashed var(--border-light)',
+                    flex: 1,
+                  }}
+                >
+                  {ord.items.map((it) => (
                     <div
-                      key={ord.id}
-                      draggable={!isLocked}
-                      onDragStart={() => {
-                        if (!isLocked) setDraggedOrderId(ord.id);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedOrderId(null);
-                        setDragOverCol(null);
-                      }}
-                      onClick={() => setSelectedOrderModalId(ord.id)}
-                      className="card"
+                      key={it.id}
                       style={{
-                        padding: '14px',
-                        borderRadius: '12px',
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border-light)',
                         display: 'flex',
-                        flexDirection: 'column',
-                        gap: '10px',
-                        cursor: 'pointer',
-                        opacity: isLocked ? 0.78 : 1,
-                        transition: 'border-color var(--transition-fast), transform var(--transition-fast)',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--border-hover)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--border-light)';
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        fontSize: '12px',
                       }}
                     >
-                      {/* Row 1: Queue # + Order Code + Short Time */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 800,
-                              color: index === 0 ? '#FFFFFF' : 'var(--text-muted)',
-                              background: index === 0 ? 'var(--helen-black)' : 'var(--bg-surface-hover)',
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              flexShrink: 0,
-                            }}
-                          >
-                            {index + 1}º
-                          </span>
-
-                          {selectedChannel === 'ALL' && (
-                            <span
-                              style={{
-                                width: '6px',
-                                height: '6px',
-                                borderRadius: '50%',
-                                backgroundColor: ord.channel === 'SHOPEE' ? '#EE4D2D' : '#10B981',
-                                flexShrink: 0,
-                              }}
-                              title={ord.channel === 'SHOPEE' ? 'Shopee' : 'Kyte'}
-                            />
-                          )}
-
-                          <span
-                            style={{
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              fontFamily: 'var(--font-mono)',
-                              color: 'var(--text-primary)',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {ord.order_number}
-                          </span>
-                        </div>
-
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500, flexShrink: 0 }}>
-                          {formatShortTime(ord.created_at)}
-                        </span>
-                      </div>
-
-                      {/* Row 2: Customer Name */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                        <div
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                        <span
                           style={{
-                            fontSize: '13px',
-                            fontWeight: 700,
                             color: 'var(--text-primary)',
-                            lineHeight: 1.25,
+                            fontWeight: 500,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                           }}
                         >
-                          {ord.customer_name}
-                        </div>
-                      </div>
-
-                      {/* Operator Separation Status Highlight in PICKING */}
-                      {ord.status === 'PICKING' && (
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            fontSize: '11px',
-                            fontWeight: 500,
-                            color: 'var(--text-primary)',
-                            background: 'var(--bg-surface-hover)',
-                            border: '1px solid var(--border-light)',
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            alignSelf: 'flex-start',
-                          }}
-                        >
-                          <UserIcon size={11} color="var(--text-secondary)" />
-                          <span>Separador: <strong>{ord.assigned_to_name || 'Operador'}</strong></span>
-                        </div>
-                      )}
-
-                      {/* Operator Badge in CHECKED or PENDING */}
-                      {ord.status !== 'PICKING' && ord.assigned_to_name && (
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            fontSize: '10.5px',
-                            color: 'var(--text-secondary)',
-                            background: 'var(--bg-surface-hover)',
-                            border: '1px solid var(--border-light)',
-                            padding: '2px 7px',
-                            borderRadius: '6px',
-                            alignSelf: 'flex-start',
-                          }}
-                        >
-                          <UserIcon size={10} color="var(--text-muted)" />
-                          <span>
-                            {ord.status === 'CHECKED' ? 'Conferido por: ' : 'Atribuído a: '}
-                            <strong>{ord.assigned_to_name}</strong>
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Row 2.5: Divergence Badge if order has registered divergences */}
-                      {ord.has_divergence && (
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            fontSize: '10.5px',
-                            fontWeight: 500,
-                            background: 'var(--bg-surface-hover)',
-                            border: '1px solid var(--border-hover)',
-                            color: 'var(--text-primary)',
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            alignSelf: 'flex-start',
-                          }}
-                        >
-                          <ShieldAlert size={11} color="var(--text-secondary)" />
-                          <span>{ord.divergences?.length || 1} Divergência(s)</span>
-                        </div>
-                      )}
-
-                      {/* Row 3: Compact Items List (Estilo mini-notinha) */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '5px',
-                          paddingTop: '8px',
-                          borderTop: '1px dashed var(--border-light)',
-                        }}
-                      >
-                        {ord.items.map((it) => (
-                          <div
-                            key={it.id}
+                          {it.product_name}
+                        </span>
+                        {(it.collection_code || it.color_code) && (
+                          <span
                             style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '6px',
-                              fontSize: '11.5px',
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
-                              <span
-                                style={{
-                                  color: 'var(--text-primary)',
-                                  fontWeight: 500,
-                                  whiteSpace: 'nowrap',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                }}
-                              >
-                                {it.product_name}
-                              </span>
-                              {(it.collection_code || it.color_code) && (
-                                <span
-                                  style={{
-                                    fontFamily: 'var(--font-mono)',
-                                    fontSize: '10.5px',
-                                    fontWeight: 600,
-                                    color: 'var(--text-muted)',
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  {[it.collection_code, it.color_code].filter(Boolean).join(' ')}
-                                </span>
-                              )}
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                              <UomBadge uom={it.uom_type} />
-                              <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                                x{it.quantity_ordered}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Row 4: Clean Action Bar with Operator Ownership Lock */}
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '6px',
-                          paddingTop: '4px',
-                        }}
-                      >
-                        {isLocked ? (
-                          <div
-                            style={{
-                              flex: 1,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px',
-                              padding: '6px 10px',
-                              borderRadius: 'var(--radius-pill)',
-                              background: 'var(--bg-surface-hover)',
-                              border: '1px dashed var(--border-light)',
-                              color: 'var(--text-muted)',
+                              fontFamily: 'var(--font-mono)',
                               fontSize: '11px',
-                              fontWeight: 600,
+                              fontWeight: 500,
+                              color: 'var(--text-muted)',
+                              flexShrink: 0,
                             }}
                           >
-                            <Lock size={11} />
-                            <span>Em andamento por {formatShortUserName(ord.assigned_to_name)}</span>
-                          </div>
-                        ) : (
-                          <>
-                            {prevStatus && isAdmin ? (
-                              <button
-                                type="button"
-                                onClick={() => handleMoveOrderStatus(ord.id, prevStatus)}
-                                className="btn btn-ghost"
-                                style={{ padding: '4px', height: '26px', width: '26px', color: 'var(--text-muted)' }}
-                                title="Voltar etapa (Admin)"
-                              >
-                                <ChevronLeft size={14} />
-                              </button>
-                            ) : null}
-
-                            {col.status === 'PENDING' ? (
-                              userActivePickingOrder ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-secondary"
-                                  onClick={() => handleClaimAndStartPicking(ord)}
-                                  style={{
-                                    flex: 1,
-                                    justifyContent: 'center',
-                                    padding: '6px 10px',
-                                    fontSize: '11.5px',
-                                    borderRadius: 'var(--radius-pill)',
-                                    opacity: 0.65,
-                                  }}
-                                  title={`Finalize ou cancele ${userActivePickingOrder.order_number} antes de iniciar outro`}
-                                >
-                                  <Lock size={12} />
-                                  <span>Finalize o pedido atual</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-primary"
-                                  onClick={() => handleClaimAndStartPicking(ord)}
-                                  style={{
-                                    flex: 1,
-                                    justifyContent: 'center',
-                                    padding: '6px 10px',
-                                    fontSize: '11.5px',
-                                    borderRadius: 'var(--radius-pill)',
-                                  }}
-                                >
-                                  <PackageCheck size={13} />
-                                  <span>Separar Pedido</span>
-                                </button>
-                              )
-                            ) : col.status === 'PICKING' ? (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() => handleOpenPickingTerminal(ord)}
-                                style={{
-                                  flex: 1,
-                                  justifyContent: 'center',
-                                  padding: '6px 10px',
-                                  fontSize: '11.5px',
-                                  borderRadius: 'var(--radius-pill)',
-                                }}
-                              >
-                                <Barcode size={13} />
-                                <span>Bipar Pedido</span>
-                              </button>
-                            ) : col.status === 'CHECKED' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleMoveOrderStatus(ord.id, 'DISPATCHED')}
-                                className="btn btn-sm"
-                                style={{
-                                  flex: 1,
-                                  justifyContent: 'center',
-                                  padding: '6px 10px',
-                                  fontSize: '11.5px',
-                                  borderRadius: 'var(--radius-pill)',
-                                  background: 'var(--bg-surface-hover)',
-                                  border: '1px solid var(--border-light)',
-                                  color: 'var(--text-primary)',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                <Truck size={12} />
-                                <span>Despachar</span>
-                              </button>
-                            ) : (
-                              <span
-                                style={{
-                                  flex: 1,
-                                  justifyContent: 'center',
-                                  fontSize: '11px',
-                                  fontWeight: 600,
-                                  color: '#10B981',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <CheckCircle2 size={12} />
-                                Expedido
-                              </span>
-                            )}
-
-                            {nextStatus && isAdmin ? (
-                              <button
-                                type="button"
-                                onClick={() => handleMoveOrderStatus(ord.id, nextStatus)}
-                                className="btn btn-ghost"
-                                style={{ padding: '4px', height: '26px', width: '26px', color: 'var(--text-muted)' }}
-                                title="Avançar etapa (Admin)"
-                              >
-                                <ChevronRight size={14} />
-                              </button>
-                            ) : null}
-                          </>
+                            {[it.collection_code, it.color_code].filter(Boolean).join(' ')}
+                          </span>
                         )}
                       </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                        <UomBadge uom={it.uom_type} />
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            color: 'var(--text-primary)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          x{it.quantity_ordered}
+                        </span>
+                      </div>
                     </div>
-                  );
-                })
-              )}
-            </div>
-          );
-        })}
-      </div>
+                  ))}
+                </div>
+
+                {/* Row 4: Clean Full-Width Action Bar */}
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    paddingTop: '6px',
+                  }}
+                >
+                  {isLocked ? (
+                    <div
+                      style={{
+                        flex: 1,
+                        height: '38px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        background: 'var(--bg-surface-hover)',
+                        border: '1px dashed var(--border-light)',
+                        color: 'var(--text-muted)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Lock size={12} />
+                      <span>Em andamento por {formatShortUserName(ord.assigned_to_name)}</span>
+                    </div>
+                  ) : (
+                    <>
+                      {prevStatus && isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrderStatus(ord.id, prevStatus)}
+                          style={{
+                            height: '38px',
+                            width: '32px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-light)',
+                            background: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                          title="Voltar etapa (Admin)"
+                        >
+                          <ChevronLeft size={14} />
+                        </button>
+                      ) : null}
+
+                      {ord.status === 'PENDING' ? (
+                        userActivePickingOrder ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => handleClaimAndStartPicking(ord)}
+                            style={{
+                              flex: 1,
+                              height: '38px',
+                              justifyContent: 'center',
+                              fontSize: '12.5px',
+                              borderRadius: '10px',
+                              opacity: 0.7,
+                            }}
+                            title={`Finalize ou cancele ${userActivePickingOrder.order_number} antes de iniciar outro`}
+                          >
+                            <Lock size={13} />
+                            <span>Finalize o pedido atual</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => handleClaimAndStartPicking(ord)}
+                            style={{
+                              flex: 1,
+                              height: '38px',
+                              justifyContent: 'center',
+                              fontSize: '12.5px',
+                              fontWeight: 600,
+                              borderRadius: '10px',
+                            }}
+                          >
+                            <PackageCheck size={14} />
+                            <span>Separar Pedido</span>
+                          </button>
+                        )
+                      ) : ord.status === 'PICKING' ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => handleOpenPickingTerminal(ord)}
+                          style={{
+                            flex: 1,
+                            height: '38px',
+                            justifyContent: 'center',
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            borderRadius: '10px',
+                          }}
+                        >
+                          <Barcode size={14} />
+                          <span>Bipar Pedido</span>
+                        </button>
+                      ) : ord.status === 'CHECKED' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrderStatus(ord.id, 'DISPATCHED')}
+                          className="btn btn-secondary"
+                          style={{
+                            flex: 1,
+                            height: '38px',
+                            justifyContent: 'center',
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            borderRadius: '10px',
+                          }}
+                        >
+                          <Truck size={14} />
+                          <span>Despachar</span>
+                        </button>
+                      ) : (
+                        <div
+                          style={{
+                            flex: 1,
+                            height: '38px',
+                            borderRadius: '10px',
+                            background: 'var(--bg-surface-hover)',
+                            border: '1px solid var(--border-light)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '6px',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <CheckCircle2 size={13} />
+                          <span>Expedido</span>
+                        </div>
+                      )}
+
+                      {nextStatus && isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrderStatus(ord.id, nextStatus)}
+                          style={{
+                            height: '38px',
+                            width: '32px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-light)',
+                            background: 'var(--bg-card)',
+                            color: 'var(--text-secondary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                          title="Avançar etapa (Admin)"
+                        >
+                          <ChevronRight size={14} />
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Order Detail Modal on Card Click */}
       {selectedOrderModal && (
