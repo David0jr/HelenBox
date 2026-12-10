@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
   Check,
+  ChevronLeft,
   ChevronRight,
   MoreHorizontal,
   Layers,
@@ -36,7 +37,7 @@ const SHORT_WAREHOUSE_LABEL = (w: Warehouse) => {
   return clean || w.name;
 };
 
-const PAGE_BATCH = 40;
+const ITEMS_PER_PAGE = 10;
 
 export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
   currentWarehouse: propCurrentWarehouse,
@@ -105,7 +106,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
   const [selectedAisleCode, setSelectedAisleCode] = useState<string>('A');
   const [mobileViewingAisle, setMobileViewingAisle] = useState<boolean>(false);
   const [productSearch, setProductSearch] = useState<string>('');
-  const [visibleCount, setVisibleCount] = useState<number>(PAGE_BATCH);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Dropdown menus (`...`)
   const [openMenu, setOpenMenu] = useState<'warehouse' | 'floor' | 'aisle' | null>(null);
@@ -128,7 +129,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
 
   // Reset pagination & search when switching warehouse/floor/aisle
   useEffect(() => {
-    setVisibleCount(PAGE_BATCH);
+    setCurrentPage(1);
     setProductSearch('');
   }, [currentWarehouse.code, activeFloor.code, activeAisle?.code]);
 
@@ -453,8 +454,25 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
       );
     }
 
-    const visibleItems = aisleProducts.slice(0, visibleCount);
-    const hasMore = aisleProducts.length > visibleCount;
+    const totalPages = Math.max(1, Math.ceil(aisleProducts.length / ITEMS_PER_PAGE));
+    const safePage = Math.min(currentPage, totalPages);
+    const startIdx = (safePage - 1) * ITEMS_PER_PAGE;
+    const endIdx = Math.min(aisleProducts.length, startIdx + ITEMS_PER_PAGE);
+    const visibleItems = aisleProducts.slice(startIdx, endIdx);
+
+    const getVisiblePageNumbers = (): (number | 'ellipsis')[] => {
+      if (totalPages <= 5) {
+        return Array.from({ length: totalPages }, (_, i) => i + 1);
+      }
+      const pages: (number | 'ellipsis')[] = [1];
+      const windowStart = Math.max(2, safePage - 1);
+      const windowEnd = Math.min(totalPages - 1, safePage + 1);
+      if (windowStart > 2) pages.push('ellipsis');
+      for (let p = windowStart; p <= windowEnd; p++) pages.push(p);
+      if (windowEnd < totalPages - 1) pages.push('ellipsis');
+      pages.push(totalPages);
+      return pages;
+    };
 
     return (
       <div
@@ -624,7 +642,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
               value={productSearch}
               onChange={(e) => {
                 setProductSearch(e.target.value);
-                setVisibleCount(PAGE_BATCH);
+                setCurrentPage(1);
               }}
               style={{
                 flex: 1,
@@ -755,16 +773,121 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             })
           )}
 
-          {hasMore && (
-            <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setVisibleCount((c) => c + PAGE_BATCH)}
-                style={{ minHeight: '36px', borderRadius: '10px', fontSize: '12.5px' }}
-              >
-                Carregar mais ({aisleProducts.length - visibleCount} restantes)
-              </button>
+          {aisleProducts.length > ITEMS_PER_PAGE && (
+            <div
+              style={{
+                padding: isMobile ? '12px 14px' : '12px 20px',
+                borderTop: '1px solid var(--border-light)',
+                background: 'var(--bg-surface)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                {startIdx + 1}–{endIdx} de {aisleProducts.length.toLocaleString('pt-BR')} SKUs
+              </span>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
+                  aria-label="Página anterior"
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: safePage <= 1 ? 'not-allowed' : 'pointer',
+                    opacity: safePage <= 1 ? 0.35 : 1,
+                    padding: 0,
+                  }}
+                >
+                  <ChevronLeft size={15} />
+                </button>
+
+                {isMobile ? (
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: 'var(--text-primary)',
+                      padding: '0 10px',
+                    }}
+                  >
+                    {safePage} / {totalPages}
+                  </span>
+                ) : (
+                  getVisiblePageNumbers().map((entry, idx) =>
+                    entry === 'ellipsis' ? (
+                      <span
+                        key={`el-${idx}`}
+                        style={{
+                          padding: '0 6px',
+                          fontSize: '12px',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={entry}
+                        type="button"
+                        onClick={() => setCurrentPage(entry)}
+                        style={{
+                          minWidth: '32px',
+                          height: '32px',
+                          padding: '0 8px',
+                          borderRadius: '8px',
+                          border:
+                            entry === safePage
+                              ? '1px solid var(--helen-black)'
+                              : '1px solid var(--border-light)',
+                          background: entry === safePage ? 'var(--helen-black)' : 'var(--bg-card)',
+                          color: entry === safePage ? '#FFFFFF' : 'var(--text-secondary)',
+                          fontSize: '12px',
+                          fontWeight: entry === safePage ? 700 : 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {entry}
+                      </button>
+                    )
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
+                  aria-label="Próxima página"
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: safePage >= totalPages ? 'not-allowed' : 'pointer',
+                    opacity: safePage >= totalPages ? 0.35 : 1,
+                    padding: 0,
+                  }}
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             </div>
           )}
         </div>
