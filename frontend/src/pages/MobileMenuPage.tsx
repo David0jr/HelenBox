@@ -66,10 +66,9 @@ export const MobileMenuPage: React.FC = () => {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        flex: 1,
-        minHeight: '100%',
         gap: '18px',
         width: '100%',
+        paddingBottom: '12px',
       }}
     >
       {/* Executive User Profile Card (clicks directly to /configuracoes without flicker) */}
@@ -282,8 +281,8 @@ export const MobileMenuPage: React.FC = () => {
         </div>
       ))}
 
-      {/* Sair da Conta ALWAYS pushed to the very bottom of the screen */}
-      <div style={{ marginTop: 'auto', paddingTop: '14px' }}>
+      {/* Sair da Conta como último botão da tela, sempre 100% alcançável no scroll */}
+      <div style={{ paddingTop: '8px', paddingBottom: '8px' }}>
         <button
           type="button"
           onClick={() => {

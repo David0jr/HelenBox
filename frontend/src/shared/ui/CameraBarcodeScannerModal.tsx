@@ -407,8 +407,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       style={{
         position: 'fixed',
         inset: 0,
-        height: '100dvh',
-        width: '100vw',
+        height: '100%',
+        width: '100%',
         zIndex: 1090,
         backgroundColor: '#090D16',
         display: 'flex',

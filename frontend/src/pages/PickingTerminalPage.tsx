@@ -1627,68 +1627,89 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       {divergenceAlert && (
         <div
           className="modal-overlay"
+          onClick={handleRemoveDivergentItem}
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.45)',
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
             backdropFilter: 'blur(3px)',
             display: 'flex',
             alignItems: isMobile ? 'flex-end' : 'center',
             justifyContent: 'center',
-            zIndex: 1110,
+            zIndex: 10000,
             padding: isMobile ? '0' : '16px',
           }}
         >
           <div
             className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+            onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
               maxWidth: isMobile ? '100%' : '520px',
-              maxHeight: isMobile ? '90dvh' : '90vh',
+              maxHeight: isMobile ? 'calc(100% - 28px)' : '90vh',
               overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
               borderRadius: isMobile ? '20px 20px 0 0' : '16px',
               background: 'var(--bg-card)',
               border: '1px solid var(--border-light)',
               boxShadow: 'var(--shadow-lg)',
-              padding: isMobile ? '16px 16px calc(18px + env(safe-area-inset-bottom, 0px))' : '24px',
+              padding: isMobile ? '12px 16px calc(24px + env(safe-area-inset-bottom, 0px))' : '24px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '14px',
+              gap: isMobile ? '12px' : '16px',
             }}
           >
-            {/* Alert Header */}
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-              <div
-                style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '50%',
-                  background: '#FEF2F2',
-                  border: '1px solid #FCA5A5',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <ShieldAlert size={22} color="#DC2626" />
+            {isMobile && (
+              <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: '2px' }}>
+                <div style={{ width: '40px', height: '4px', borderRadius: '9999px', background: 'var(--border-hover)' }} />
               </div>
-              <div style={{ flex: 1 }}>
+            )}
+
+            {/* Alert Header with Close button */}
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minWidth: 0, flex: 1 }}>
                 <div
                   style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: '#DC2626',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.5px',
+                    width: isMobile ? '38px' : '42px',
+                    height: isMobile ? '38px' : '42px',
+                    borderRadius: '50%',
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
                   }}
                 >
-                  Regra de Segurança HelenBox
+                  <ShieldAlert size={isMobile ? 19 : 22} color="#DC2626" />
                 </div>
-                <h2 style={{ fontSize: '17px', fontWeight: 800, color: 'var(--text-primary)', margin: '2px 0 0' }}>
-                  Alerta de Divergência na Bipagem
-                </h2>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      color: '#DC2626',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.5px',
+                    }}
+                  >
+                    Regra de Segurança HelenBox
+                  </div>
+                  <h2 style={{ fontSize: isMobile ? '16px' : '17px', fontWeight: 800, color: 'var(--text-primary)', margin: '2px 0 0' }}>
+                    Alerta de Divergência na Bipagem
+                  </h2>
+                </div>
               </div>
+
+              <button
+                type="button"
+                className="hb-icon-btn"
+                onClick={handleRemoveDivergentItem}
+                aria-label="Fechar alerta"
+                style={{ width: '34px', height: '34px', flexShrink: 0 }}
+              >
+                <X size={16} />
+              </button>
             </div>
 
             {/* Divergence Details Box */}
@@ -1821,25 +1842,28 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
               </div>
             ) : (
               /* Action Buttons */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '2px' }}>
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={handleRemoveDivergentItem}
                   style={{
                     width: '100%',
-                    padding: '11px 18px',
-                    borderRadius: 'var(--radius-pill)',
-                    fontSize: '12.5px',
+                    minHeight: '46px',
+                    padding: '11px 16px',
+                    borderRadius: '12px',
+                    fontSize: '13px',
                     fontWeight: 700,
                     background: '#10B981',
+                    borderColor: '#10B981',
                     color: '#FFFFFF',
                     justifyContent: 'center',
                     gap: '8px',
+                    whiteSpace: 'normal',
                   }}
                 >
-                  <RotateCcw size={15} />
-                  <span>Remover Item Bipado (Corrigir e Descartar)</span>
+                  <RotateCcw size={15} style={{ flexShrink: 0 }} />
+                  <span>Remover Item Bipado (Descartar)</span>
                 </button>
 
                 <button
@@ -1848,19 +1872,21 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                   onClick={() => setShowJustificationForm(true)}
                   style={{
                     width: '100%',
-                    padding: '10px 18px',
-                    borderRadius: 'var(--radius-pill)',
-                    fontSize: '12px',
+                    minHeight: '44px',
+                    padding: '10px 16px',
+                    borderRadius: '12px',
+                    fontSize: '12.5px',
                     fontWeight: 600,
-                    color: '#B45309',
-                    borderColor: '#FCD34D',
-                    background: '#FFFBEB',
+                    color: 'var(--text-primary)',
+                    borderColor: 'var(--border-hover)',
+                    background: 'var(--bg-surface)',
                     justifyContent: 'center',
                     gap: '8px',
+                    whiteSpace: 'normal',
                   }}
                 >
-                  <AlertTriangle size={14} color="#D97706" />
-                  <span>Dar Continuidade com Divergência (Registrar para ADM)</span>
+                  <AlertTriangle size={14} color="#D97706" style={{ flexShrink: 0 }} />
+                  <span>Manter com Divergência (Registrar p/ ADM)</span>
                 </button>
               </div>
             )}
@@ -1883,7 +1909,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             display: 'flex',
             alignItems: isMobile ? 'flex-end' : 'center',
             justifyContent: 'center',
-            zIndex: 1100,
+            zIndex: 10000,
             padding: isMobile ? '0' : '20px',
           }}
         >
@@ -1893,7 +1919,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             style={{
               width: '100%',
               maxWidth: isMobile ? '100%' : '560px',
-              maxHeight: isMobile ? '86dvh' : '85vh',
+              maxHeight: isMobile ? 'calc(100% - 28px)' : '85vh',
               borderRadius: isMobile ? '20px 20px 0 0' : '14px',
               background: 'var(--bg-card)',
               border: '1px solid var(--border-hover)',
