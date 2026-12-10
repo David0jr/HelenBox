@@ -170,6 +170,8 @@ export const Topbar: React.FC<TopbarProps> = ({
         prod.supplier_code.toLowerCase().includes(q) ||
         prod.sku_helenbox.toLowerCase().includes(q) ||
         v.variant_sku.toLowerCase().includes(q) ||
+        (v.factory_barcode && v.factory_barcode.toLowerCase().includes(q)) ||
+        (v.box_barcode && v.box_barcode.toLowerCase().includes(q)) ||
         (v.collection_code && v.collection_code.toLowerCase().includes(q)) ||
         (v.color_code && v.color_code.toLowerCase().includes(q)) ||
         (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(q)) ||

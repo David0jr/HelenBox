@@ -381,6 +381,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           prod.name_pt.toLowerCase().includes(q) ||
           prod.sku_helenbox.toLowerCase().includes(q) ||
           (prod.supplier_code && prod.supplier_code.toLowerCase().includes(q)) ||
+          (v.factory_barcode && v.factory_barcode.toLowerCase().includes(q)) ||
+          (v.box_barcode && v.box_barcode.toLowerCase().includes(q)) ||
           (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(q)) ||
           (v.color_tone && v.color_tone.toLowerCase().includes(q)) ||
           (v.box_numbers && v.box_numbers.toLowerCase().includes(q)) ||
