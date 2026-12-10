@@ -393,7 +393,7 @@ export const SharedBarcodeResolverModal: React.FC<SharedBarcodeResolverModalProp
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 2400,
+        zIndex: 10020,
         background: 'rgba(17, 24, 39, 0.56)',
         backdropFilter: 'blur(3px)',
         display: 'flex',
