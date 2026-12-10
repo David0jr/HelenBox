@@ -22,11 +22,21 @@ export interface Warehouse {
   created_at?: string;
 }
 
+export interface StorageFloor {
+  id: string;
+  warehouse_code: string; // e.g. "DEP1"
+  code: string; // e.g. "P1", "P2", "P3"
+  name: string; // e.g. "Piso 1", "Piso 2", "Piso 3"
+  description?: string;
+  created_at?: string;
+}
+
 export interface StorageAisle {
   id: string;
   warehouse_code: string; // e.g. "DEP1"
-  code: string; // e.g. "A", "B", "R01"
-  name: string; // e.g. "Rua A", "Rua E"
+  floor_code: string; // e.g. "P1", "P2", "P3"
+  code: string; // e.g. "A", "B", "C"
+  name: string; // e.g. "Rua A", "Rua B"
   description?: string;
   created_at?: string;
 }
@@ -111,9 +121,10 @@ export interface ProductVariant {
   image_url?: string;
   uoms?: ProductUom[];
   stock_units?: number;
-  aisle?: string;
-  shelf?: string;
-  level?: string;
+  floor?: string; // e.g. "P1", "P2", "P3"
+  aisle?: string; // e.g. "A", "B", "C"
+  shelf?: string; // legacy optional
+  level?: string; // legacy optional
   warehouse_code?: string;
 }
 

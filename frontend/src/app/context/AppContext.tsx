@@ -4,6 +4,7 @@ import type {
   ProductVariant,
   ProductUom,
   Warehouse,
+  StorageFloor,
   StorageAisle,
   StorageShelf,
   TeamMember,
@@ -84,6 +85,11 @@ interface AppContextValue {
   updateWarehouse: (warehouse: Warehouse) => void;
   deleteWarehouse: (warehouseId: string) => void;
 
+  storageFloors: StorageFloor[];
+  addStorageFloor: (floor: Omit<StorageFloor, 'id'> | StorageFloor) => void;
+  updateStorageFloor: (floor: StorageFloor) => void;
+  deleteStorageFloor: (floorId: string) => void;
+
   storageAisles: StorageAisle[];
   addStorageAisle: (aisle: Omit<StorageAisle, 'id'> | StorageAisle) => void;
   updateStorageAisle: (aisle: StorageAisle) => void;
@@ -115,7 +121,7 @@ interface AppContextValue {
   deleteProductVariant: (productId: string, variantId: string) => void;
   relocateProductVariant: (
     variantId: string,
-    target: { warehouse_code: string; aisle: string; shelf: string; level?: string }
+    target: { warehouse_code: string; floor?: string; aisle: string; shelf?: string; level?: string }
   ) => void;
   orders: Order[];
   setOrders: React.Dispatch<React.SetStateAction<Order[]>>;
@@ -226,14 +232,30 @@ function recalculateInvoiceTotals(inv: SupplierInvoice): SupplierInvoice {
   };
 }
 
+const DEFAULT_FLOORS: StorageFloor[] = [
+  { id: 'floor-dep1-p1', warehouse_code: 'DEP1', code: 'P1', name: 'Piso 1', description: 'Térreo — Giro Rápido' },
+  { id: 'floor-dep1-p2', warehouse_code: 'DEP1', code: 'P2', name: 'Piso 2', description: 'Estoque & Coleções' },
+  { id: 'floor-dep1-p3', warehouse_code: 'DEP1', code: 'P3', name: 'Piso 3', description: 'Caixas Master & Reserva' },
+  { id: 'floor-dep2-p1', warehouse_code: 'DEP2', code: 'P1', name: 'Piso 1', description: 'Expedição Shopee' },
+  { id: 'floor-dep2-p2', warehouse_code: 'DEP2', code: 'P2', name: 'Piso 2', description: 'Pulmão & Reserva' },
+  { id: 'floor-dep3-p1', warehouse_code: 'DEP3', code: 'P1', name: 'Piso 1', description: 'Área de Loja' },
+];
+
 const DEFAULT_AISLES: StorageAisle[] = [
-  { id: 'aisle-dep1-a', warehouse_code: 'DEP1', code: 'A', name: 'Rua A', description: 'Esmaltes & Cuidados' },
-  { id: 'aisle-dep1-b', warehouse_code: 'DEP1', code: 'B', name: 'Rua B', description: 'Esmaltes em Gel & Coleções' },
-  { id: 'aisle-dep1-c', warehouse_code: 'DEP1', code: 'C', name: 'Rua C', description: 'Géis Construtores & Líquidos' },
-  { id: 'aisle-dep1-d', warehouse_code: 'DEP1', code: 'D', name: 'Rua D', description: 'Pincéis, Lixas & Acessórios' },
-  { id: 'aisle-dep1-e', warehouse_code: 'DEP1', code: 'E', name: 'Rua E', description: 'Acessórios & Preparadores' },
-  { id: 'aisle-dep2-a', warehouse_code: 'DEP2', code: 'A', name: 'Rua A - Expedição', description: 'Separação Rápida' },
-  { id: 'aisle-dep2-b', warehouse_code: 'DEP2', code: 'B', name: 'Rua B - Pulmão', description: 'Estoque Reserva' },
+  { id: 'aisle-dep1-p1-a', warehouse_code: 'DEP1', floor_code: 'P1', code: 'A', name: 'Rua A', description: 'Esmaltes & Cuidados' },
+  { id: 'aisle-dep1-p1-b', warehouse_code: 'DEP1', floor_code: 'P1', code: 'B', name: 'Rua B', description: 'Esmaltes em Gel' },
+  { id: 'aisle-dep1-p1-c', warehouse_code: 'DEP1', floor_code: 'P1', code: 'C', name: 'Rua C', description: 'Géis Construtores' },
+  { id: 'aisle-dep1-p1-d', warehouse_code: 'DEP1', floor_code: 'P1', code: 'D', name: 'Rua D', description: 'Pincéis & Lixas' },
+  { id: 'aisle-dep1-p1-e', warehouse_code: 'DEP1', floor_code: 'P1', code: 'E', name: 'Rua E', description: 'Preparadores' },
+  { id: 'aisle-dep1-p2-a', warehouse_code: 'DEP1', floor_code: 'P2', code: 'A', name: 'Rua A', description: 'Cílios & Lash' },
+  { id: 'aisle-dep1-p2-b', warehouse_code: 'DEP1', floor_code: 'P2', code: 'B', name: 'Rua B', description: 'Coleções Sazonais' },
+  { id: 'aisle-dep1-p2-c', warehouse_code: 'DEP1', floor_code: 'P2', code: 'C', name: 'Rua C', description: 'Equipamentos' },
+  { id: 'aisle-dep1-p3-a', warehouse_code: 'DEP1', floor_code: 'P3', code: 'A', name: 'Rua A', description: 'Caixas Master' },
+  { id: 'aisle-dep1-p3-b', warehouse_code: 'DEP1', floor_code: 'P3', code: 'B', name: 'Rua B', description: 'Embalagens' },
+  { id: 'aisle-dep2-p1-a', warehouse_code: 'DEP2', floor_code: 'P1', code: 'A', name: 'Rua A', description: 'Separação Rápida' },
+  { id: 'aisle-dep2-p1-b', warehouse_code: 'DEP2', floor_code: 'P1', code: 'B', name: 'Rua B', description: 'Cabines & Motores' },
+  { id: 'aisle-dep2-p2-a', warehouse_code: 'DEP2', floor_code: 'P2', code: 'A', name: 'Rua A', description: 'Estoque Reserva' },
+  { id: 'aisle-dep3-p1-a', warehouse_code: 'DEP3', floor_code: 'P1', code: 'A', name: 'Rua A', description: 'Balcão & Vitrine' },
 ];
 
 const DEFAULT_SHELVES: StorageShelf[] = [
@@ -299,13 +321,39 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [warehouses]);
 
-  // Storage Aisles & Shelves state & persistence
-  const [storageAisles, setStorageAisles] = useState<StorageAisle[]>(() => {
+  // Storage Floors, Aisles & Shelves state & persistence
+  const [storageFloors, setStorageFloors] = useState<StorageFloor[]>(() => {
     try {
-      const saved = localStorage.getItem('helenbox_storage_aisles_v2');
+      const saved = localStorage.getItem('helenbox_storage_floors_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_FLOORS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('helenbox_storage_floors_v1', JSON.stringify(storageFloors));
+    } catch {
+      // ignore
+    }
+  }, [storageFloors]);
+
+  const [storageAisles, setStorageAisles] = useState<StorageAisle[]>(() => {
+    try {
+      const saved = localStorage.getItem('helenbox_storage_aisles_v3');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((a: StorageAisle) => ({
+            ...a,
+            floor_code: a.floor_code || 'P1',
+          }));
+        }
       }
     } catch {
       // ignore
@@ -315,7 +363,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   useEffect(() => {
     try {
-      localStorage.setItem('helenbox_storage_aisles_v2', JSON.stringify(storageAisles));
+      localStorage.setItem('helenbox_storage_aisles_v3', JSON.stringify(storageAisles));
     } catch {
       // ignore
     }
@@ -346,6 +394,33 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const id = 'id' in w && w.id ? w.id : `wh-${Date.now()}`;
     const newWh: Warehouse = { ...w, id };
     setWarehouses((prev) => [...prev, newWh]);
+    // Seed Piso 1 and Rua A automatically for new warehouses
+    setStorageFloors((prev) => {
+      if (prev.some((f) => f.warehouse_code === newWh.code)) return prev;
+      return [
+        ...prev,
+        {
+          id: `floor-${newWh.code.toLowerCase()}-p1-${Date.now()}`,
+          warehouse_code: newWh.code,
+          code: 'P1',
+          name: 'Piso 1',
+        },
+      ];
+    });
+    setStorageAisles((prev) => {
+      if (prev.some((a) => a.warehouse_code === newWh.code)) return prev;
+      return [
+        ...prev,
+        {
+          id: `aisle-${newWh.code.toLowerCase()}-p1-a-${Date.now()}`,
+          warehouse_code: newWh.code,
+          floor_code: 'P1',
+          code: 'A',
+          name: 'Rua A',
+          description: 'Geral',
+        },
+      ];
+    });
   };
 
   const updateWarehouse = (updated: Warehouse) => {
@@ -365,9 +440,39 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
+  const addStorageFloor = (f: Omit<StorageFloor, 'id'> | StorageFloor) => {
+    const id = 'id' in f && f.id ? f.id : `floor-${Date.now()}`;
+    const newFloor: StorageFloor = { ...f, id };
+    setStorageFloors((prev) => [...prev, newFloor]);
+  };
+
+  const updateStorageFloor = (updated: StorageFloor) => {
+    const prevFloor = storageFloors.find((f) => f.id === updated.id);
+    setStorageFloors((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+    if (prevFloor && prevFloor.code !== updated.code) {
+      setStorageAisles((prev) =>
+        prev.map((a) =>
+          a.warehouse_code === prevFloor.warehouse_code && a.floor_code === prevFloor.code
+            ? { ...a, floor_code: updated.code }
+            : a
+        )
+      );
+    }
+  };
+
+  const deleteStorageFloor = (floorId: string) => {
+    const targetFloor = storageFloors.find((f) => f.id === floorId);
+    setStorageFloors((prev) => prev.filter((f) => f.id !== floorId));
+    if (targetFloor) {
+      setStorageAisles((prev) =>
+        prev.filter((a) => !(a.warehouse_code === targetFloor.warehouse_code && a.floor_code === targetFloor.code))
+      );
+    }
+  };
+
   const addStorageAisle = (a: Omit<StorageAisle, 'id'> | StorageAisle) => {
     const id = 'id' in a && a.id ? a.id : `aisle-${Date.now()}`;
-    const newAisle: StorageAisle = { ...a, id };
+    const newAisle: StorageAisle = { ...a, floor_code: a.floor_code || 'P1', id };
     setStorageAisles((prev) => [...prev, newAisle]);
   };
 
@@ -557,7 +662,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const recalculatedTotal = updatedProd.variants.reduce((acc, v) => acc + (v.stock_units || 0), 0);
     const firstVar = updatedProd.variants[0];
     const locSummary = firstVar
-      ? `${firstVar.warehouse_code === 'DEP2' ? 'Galpão 2' : 'Galpão 1'} • Rua ${firstVar.aisle || 'A'}-${firstVar.shelf || '01'}`
+      ? `${firstVar.warehouse_code || 'DEP1'} · ${firstVar.floor || 'P1'} · Rua ${firstVar.aisle || 'A'}`
       : updatedProd.location_summary;
 
     const normalizedProd: Product & { variants: ProductVariant[] } = {
@@ -696,10 +801,11 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const relocateProductVariant = (
     variantId: string,
-    target: { warehouse_code: string; aisle: string; shelf: string; level?: string }
+    target: { warehouse_code: string; floor?: string; aisle: string; shelf?: string; level?: string }
   ) => {
-    setProducts((prev) =>
-      prev.map((p) => {
+    const targetFloor = target.floor || 'P1';
+    setProducts((prev) => {
+      const nextList = prev.map((p) => {
         const hasVariant = p.variants.some((v) => v.id === variantId);
         if (!hasVariant) return p;
 
@@ -708,22 +814,32 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return {
             ...v,
             warehouse_code: target.warehouse_code,
+            floor: targetFloor,
             aisle: target.aisle,
-            shelf: target.shelf,
-            level: target.level || v.level || 'N1',
+            shelf: target.shelf || v.shelf,
+            level: target.level || v.level,
           };
         });
 
-        const distinctAisles = Array.from(new Set(updatedVariants.map((v) => v.aisle).filter(Boolean)));
-        const summary = distinctAisles.length > 0 ? `Galpão 1 • Rua ${distinctAisles.join(', ')}` : p.location_summary;
+        const firstV = updatedVariants[0];
+        const summary = firstV
+          ? `${firstV.warehouse_code || 'DEP1'} · ${firstV.floor || 'P1'} · Rua ${firstV.aisle || 'A'}`
+          : p.location_summary;
 
-        return {
+        const updatedProd = {
           ...p,
           variants: updatedVariants,
           location_summary: summary,
         };
-      })
-    );
+
+        const delta = readProductsDelta();
+        delta.updatedById[updatedProd.id] = updatedProd;
+        writeProductsDelta(delta);
+
+        return updatedProd;
+      });
+      return nextList;
+    });
   };
 
   // ============================================================================
@@ -1356,6 +1472,10 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     addWarehouse,
     updateWarehouse,
     deleteWarehouse,
+    storageFloors,
+    addStorageFloor,
+    updateStorageFloor,
+    deleteStorageFloor,
     storageAisles,
     addStorageAisle,
     updateStorageAisle,

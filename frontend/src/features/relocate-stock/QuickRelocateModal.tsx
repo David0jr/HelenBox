@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { X, ArrowRightLeft, Check, AlertCircle } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { X, ArrowRightLeft, Check } from 'lucide-react';
 import type { ProductVariant } from '../../shared/types';
 import { BackButton } from '../../shared/ui/BackButton';
 import { useViewport } from '../../shared/hooks/useViewport';
+import { useApp } from '../../app/context/AppContext';
 
 interface QuickRelocateModalProps {
   isOpen: boolean;
@@ -20,36 +22,94 @@ export const QuickRelocateModal: React.FC<QuickRelocateModalProps> = ({
   onRelocateSuccess,
 }) => {
   const { isMobile } = useViewport();
-  const [destWarehouse, setDestWarehouse] = useState<'DEP1' | 'DEP2'>('DEP1');
-  const [destAisle, setDestAisle] = useState('B');
-  const [destShelf, setDestShelf] = useState('02');
-  const [destLevel, setDestLevel] = useState('N1');
-  const [qty, setQty] = useState(10);
-  const [uom, setUom] = useState('CXM');
+  const { warehouses, storageFloors, storageAisles, relocateProductVariant } = useApp();
+
+  const [destWarehouse, setDestWarehouse] = useState<string>(variant?.warehouse_code || warehouses[0]?.code || 'DEP1');
+  const [destFloor, setDestFloor] = useState<string>(variant?.floor || 'P1');
+  const [destAisle, setDestAisle] = useState<string>(variant?.aisle || 'A');
+  const [qty, setQty] = useState<number>(variant?.stock_units || 12);
   const [isSuccess, setIsSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDestWarehouse(variant?.warehouse_code || warehouses[0]?.code || 'DEP1');
+    setDestFloor(variant?.floor || 'P1');
+    setDestAisle(variant?.aisle || 'A');
+    setQty(variant?.stock_units || 12);
+    setIsSuccess(false);
+  }, [isOpen, variant, warehouses]);
+
+  const availableFloors = useMemo(() => {
+    const list = storageFloors.filter((f) => f.warehouse_code === destWarehouse);
+    return list.length > 0
+      ? list
+      : [{ id: 'fallback-p1', warehouse_code: destWarehouse, code: 'P1', name: 'Piso 1' }];
+  }, [storageFloors, destWarehouse]);
+
+  const activeFloorCode = useMemo(() => {
+    return availableFloors.some((f) => f.code === destFloor) ? destFloor : availableFloors[0].code;
+  }, [availableFloors, destFloor]);
+
+  const availableAisles = useMemo(() => {
+    const list = storageAisles.filter(
+      (a) => a.warehouse_code === destWarehouse && (a.floor_code || 'P1') === activeFloorCode
+    );
+    return list.length > 0
+      ? list
+      : [{ id: 'fallback-a', warehouse_code: destWarehouse, floor_code: activeFloorCode, code: 'A', name: 'Rua A' }];
+  }, [storageAisles, destWarehouse, activeFloorCode]);
+
+  const activeAisleCode = useMemo(() => {
+    return availableAisles.some((a) => a.code === destAisle) ? destAisle : availableAisles[0].code;
+  }, [availableAisles, destAisle]);
 
   if (!isOpen) return null;
 
-  const currentLoc = `${variant?.warehouse_code || 'DEP1'}-Rua ${variant?.aisle || 'A'}-P${variant?.shelf || '02'} (${variant?.level || 'N1'})`;
-  const newLocStr = `${destWarehouse}-Rua ${destAisle}-P${destShelf} (${destLevel})`;
+  const currentLoc = `${variant?.warehouse_code || 'DEP1'} · ${variant?.floor || 'P1'} · Rua ${variant?.aisle || 'A'}`;
+  const newLocStr = `${destWarehouse} · ${activeFloorCode} · Rua ${activeAisleCode}`;
 
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (variant?.id) {
+      relocateProductVariant(variant.id, {
+        warehouse_code: destWarehouse,
+        floor: activeFloorCode,
+        aisle: activeAisleCode,
+      });
+    }
     setIsSuccess(true);
     setTimeout(() => {
       onRelocateSuccess(newLocStr, qty);
       setIsSuccess(false);
       onClose();
-    }, 1200);
+    }, 600);
   };
 
-  return (
-    <div className="modal-overlay" onClick={onClose} style={{ padding: isMobile ? '0' : undefined, zIndex: 1060 }}>
+  return createPortal(
+    <div
+      className="modal-overlay"
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        backgroundColor: 'rgba(15, 23, 42, 0.55)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: isMobile ? 'flex-end' : 'center',
+        justifyContent: 'center',
+        zIndex: 10000,
+        padding: isMobile ? '0' : '16px',
+      }}
+    >
       <div
-        className={isMobile ? 'hb-mobile-fullscreen' : 'modal-dialog'}
+        className={isMobile ? 'card hb-mobile-sheet' : 'card'}
         style={{
-          maxWidth: isMobile ? '100%' : '520px',
+          width: '100%',
+          maxWidth: isMobile ? '100%' : '460px',
+          borderRadius: isMobile ? '20px 20px 0 0' : '16px',
           background: 'var(--bg-card)',
+          padding: 0,
+          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
         }}
@@ -58,260 +118,196 @@ export const QuickRelocateModal: React.FC<QuickRelocateModalProps> = ({
         {/* Header */}
         <div
           style={{
-            padding: isMobile ? '12px 16px' : '16px 20px',
+            padding: isMobile ? '14px 18px' : '18px 20px',
             borderBottom: '1px solid var(--border-light)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            flexShrink: 0,
+            gap: '10px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-            {isMobile ? (
-              <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />
-            ) : (
-              <div
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '8px',
-                  background: 'var(--helen-red-light)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: 'var(--helen-red)',
-                  flexShrink: 0,
-                }}
-              >
-                <ArrowRightLeft size={18} />
-              </div>
-            )}
-            <div style={{ minWidth: 0 }}>
-              <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0 }}>
-                Realocação Ágil de Estoque
-              </h3>
-              {!isMobile && (
-                <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', margin: 0 }}>
-                  Transferência física sem bloqueio de vendas (Estoque Disponível 24/7)
-                </p>
-              )}
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            {isMobile && <BackButton variant="icon" onClick={onClose} ariaLabel="Voltar" />}
+            <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>
+              Realocar Carga
+            </h3>
           </div>
           {!isMobile && (
-            <button className="btn btn-ghost" onClick={onClose} style={{ padding: '6px' }}>
-              <X size={18} />
+            <button type="button" className="hb-icon-btn" onClick={onClose} style={{ width: '32px', height: '32px' }}>
+              <X size={16} />
             </button>
           )}
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleConfirm} style={{ padding: isMobile ? '16px 14px' : '20px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', flex: 1 }}>
-          {/* Target Product Summary */}
+        <form
+          onSubmit={handleConfirm}
+          style={{
+            padding: isMobile ? '16px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '20px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
+          {/* Produto Atual */}
           <div
             style={{
               background: 'var(--bg-surface-hover)',
               border: '1px solid var(--border-light)',
-              borderRadius: 'var(--radius-md)',
+              borderRadius: '12px',
               padding: '12px 14px',
             }}
           >
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
-              Produto Selecionado
-            </div>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
               {productName}
             </div>
-            <div style={{ display: 'flex', gap: '8px', marginTop: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              <span>SKU: <strong style={{ fontFamily: 'var(--font-mono)' }}>{variant?.variant_sku || 'HB-SKU'}</strong></span>
-              <span>•</span>
-              <span>Local Atual: <strong style={{ color: 'var(--helen-red)' }}>{currentLoc}</strong></span>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+              {variant?.variant_sku || 'SKU'} · Local atual: <strong style={{ color: 'var(--text-primary)' }}>{currentLoc}</strong>
             </div>
           </div>
 
-          {/* Non-blocking Notice */}
-          <div
-            style={{
-              display: 'flex',
-              gap: '10px',
-              padding: '10px 12px',
-              borderRadius: 'var(--radius-md)',
-              background: 'rgba(59, 130, 246, 0.08)',
-              border: '1px solid rgba(59, 130, 246, 0.25)',
-              fontSize: '12px',
-              color: 'var(--color-info)',
-            }}
-          >
-            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-            <span>
-              <strong>Regra HelenBox:</strong> As mercadorias em trânsito entre ruas continuam ativas para separação. Qualquer bipagem de pedido dará baixa imediata.
-            </span>
-          </div>
-
-          {/* Destination Warehouse */}
+          {/* Galpão de Destino */}
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
-              Galpão de Destino:
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+              Galpão
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${destWarehouse === 'DEP1' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setDestWarehouse('DEP1')}
-              >
-                🏢 Galpão 1 (Matriz SP)
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${destWarehouse === 'DEP2' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setDestWarehouse('DEP2')}
-              >
-                🏢 Galpão 2 (Filial Shopee)
-              </button>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {warehouses.map((wh) => {
+                const active = wh.code === destWarehouse;
+                return (
+                  <button
+                    key={wh.id}
+                    type="button"
+                    onClick={() => setDestWarehouse(wh.code)}
+                    style={{
+                      flex: 1,
+                      minWidth: '100px',
+                      minHeight: '38px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: active ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                      background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                      color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {wh.name.split('-')[0].split('(')[0].trim()}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Coordinates grid (Aisle, Shelf, Level) */}
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr 1fr', gap: '10px' }}>
+          {/* Piso e Rua */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
-                Rua / Corredor:
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                Piso / Andar
               </label>
               <select
-                value={destAisle}
+                value={activeFloorCode}
+                onChange={(e) => setDestFloor(e.target.value)}
+                style={{
+                  width: '100%',
+                  height: '42px',
+                  padding: '0 12px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-light)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-primary)',
+                  fontSize: isMobile ? '16px' : '13px',
+                  fontWeight: 600,
+                  outline: 'none',
+                }}
+              >
+                {availableFloors.map((f) => (
+                  <option key={f.id} value={f.code}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                Rua
+              </label>
+              <select
+                value={activeAisleCode}
                 onChange={(e) => setDestAisle(e.target.value)}
                 style={{
                   width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
+                  height: '42px',
+                  padding: '0 12px',
+                  borderRadius: '10px',
                   border: '1px solid var(--border-light)',
                   background: 'var(--bg-input)',
                   color: 'var(--text-primary)',
+                  fontSize: isMobile ? '16px' : '13px',
                   fontWeight: 600,
+                  outline: 'none',
                 }}
               >
-                <option value="A">Rua A (Óleos & Cuidado)</option>
-                <option value="B">Rua B (Esmaltes em Gel)</option>
-                <option value="C">Rua C (Géis Construtores)</option>
-                <option value="D">Rua D (Acessórios & Cabines)</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
-                Prateleira:
-              </label>
-              <select
-                value={destShelf}
-                onChange={(e) => setDestShelf(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontWeight: 600,
-                }}
-              >
-                <option value="01">Prateleira 01 (Baixa)</option>
-                <option value="02">Prateleira 02 (Média)</option>
-                <option value="03">Prateleira 03 (Média)</option>
-                <option value="04">Prateleira 04 (Alta / Pulmão)</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
-                Nível / Andar:
-              </label>
-              <select
-                value={destLevel}
-                onChange={(e) => setDestLevel(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontWeight: 600,
-                }}
-              >
-                <option value="N1">Nível 1 (Picking Fácil)</option>
-                <option value="N2">Nível 2 (Intermediário)</option>
-                <option value="N3">Nível 3 (Palete Superior)</option>
+                {availableAisles.map((a) => (
+                  <option key={a.id} value={a.code}>
+                    {a.name}{a.description ? ` · ${a.description}` : ''}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
-          {/* Qty and UoM */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
-                Quantidade a Mover:
-              </label>
-              <input
-                type="number"
-                min="1"
-                value={qty}
-                onChange={(e) => setQty(Number(e.target.value))}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontWeight: 700,
-                }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px' }}>
-                Unidade (UoM):
-              </label>
-              <select
-                value={uom}
-                onChange={(e) => setUom(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontWeight: 600,
-                }}
-              >
-                <option value="CXM">
-                  CXM - Caixa Master ({variant?.units_per_box ? `${variant.units_per_box} un` : 'Master'})
-                </option>
-                <option value="DZ">DZ - Dúzia (12 un)</option>
-                <option value="UN">UN - Unidade Avulsa (1 un)</option>
-              </select>
-            </div>
+          {/* Quantidade */}
+          <div>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+              Quantidade (peças)
+            </label>
+            <input
+              type="number"
+              min="1"
+              value={qty}
+              onChange={(e) => setQty(Math.max(1, Number(e.target.value)))}
+              style={{
+                width: '100%',
+                height: '42px',
+                padding: '0 12px',
+                borderRadius: '10px',
+                border: '1px solid var(--border-light)',
+                background: 'var(--bg-input)',
+                color: 'var(--text-primary)',
+                fontSize: isMobile ? '16px' : '13.5px',
+                fontWeight: 600,
+                outline: 'none',
+              }}
+            />
           </div>
 
-          {/* Footer Actions */}
-          <div
-            style={{
-              paddingTop: '12px',
-              borderTop: '1px solid var(--border-light)',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: '8px',
-            }}
-          >
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isSuccess}>
+          {/* Ações */}
+          <div style={{ display: 'flex', gap: '10px', paddingTop: '6px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onClose}
+              disabled={isSuccess}
+              style={{ flex: 1, minHeight: '44px', borderRadius: '12px', fontSize: '13px' }}
+            >
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary" disabled={isSuccess}>
-              {isSuccess ? <Check size={16} /> : <ArrowRightLeft size={16} />}
-              {isSuccess ? 'Realocado com Sucesso!' : 'Confirmar Transferência'}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={isSuccess}
+              style={{ flex: 1.4, minHeight: '44px', borderRadius: '12px', fontSize: '13px' }}
+            >
+              {isSuccess ? <Check size={15} /> : <ArrowRightLeft size={15} />}
+              <span>{isSuccess ? 'Realocado' : 'Confirmar'}</span>
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

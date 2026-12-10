@@ -161,9 +161,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     box_numbers: string;
     packaging_info: string;
     warehouse_code: string;
+    floor: string;
     aisle: string;
-    shelf: string;
-    level: string;
   } | null>(null);
 
   const [deletingProductTarget, setDeletingProductTarget] = useState<{
@@ -194,9 +193,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       box_numbers: v?.box_numbers || '',
       packaging_info: v?.packaging_info || '',
       warehouse_code: v?.warehouse_code || 'DEP1',
+      floor: v?.floor || 'P1',
       aisle: v?.aisle || 'A',
-      shelf: v?.shelf || '01',
-      level: v?.level || 'N1',
     });
   };
 
@@ -235,9 +233,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         box_numbers: editingProductForm.box_numbers.trim() || undefined,
         packaging_info: editingProductForm.packaging_info.trim() || undefined,
         warehouse_code: editingProductForm.warehouse_code,
+        floor: editingProductForm.floor.trim() || 'P1',
         aisle: editingProductForm.aisle.trim() || 'A',
-        shelf: editingProductForm.shelf.trim() || '01',
-        level: editingProductForm.level.trim() || 'N1',
       };
     });
 
@@ -776,7 +773,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         <span>•</span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
                           <MapPin size={11} color="var(--text-muted)" />
-                          {v.warehouse_code || 'DEP1'} • Rua {v.aisle || 'A'}-{v.shelf || '01'} ({v.level || 'N1'})
+                          {v.warehouse_code || 'DEP1'} · {v.floor || 'P1'} · Rua {v.aisle || 'A'}
                         </span>
                         {v.box_numbers && (
                           <>
@@ -1230,7 +1227,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                                   }}
                                 >
                                   <MapPin size={10} color="var(--text-muted)" />
-                                  Rua {v.aisle || 'A'}-{v.shelf || '01'}
+                                  {v.floor || 'P1'} · Rua {v.aisle || 'A'}
                                 </span>
                                 {v.box_numbers && (
                                   <>
@@ -1823,7 +1820,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                   Galpão
@@ -1834,8 +1831,32 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   onChange={(e) => setEditingProductForm({ ...editingProductForm, warehouse_code: e.target.value })}
                   style={{ width: '100%' }}
                 >
-                  <option value="DEP1">Galpão 1 (DEP1)</option>
-                  <option value="DEP2">Galpão 2 (DEP2)</option>
+                  {appContext.warehouses.map((wh) => (
+                    <option key={wh.id} value={wh.code}>
+                      {wh.name} ({wh.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                  Piso / Andar
+                </label>
+                <select
+                  className="input"
+                  value={editingProductForm.floor}
+                  onChange={(e) => setEditingProductForm({ ...editingProductForm, floor: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  {(appContext.storageFloors.filter((f) => f.warehouse_code === editingProductForm.warehouse_code).length > 0
+                    ? appContext.storageFloors.filter((f) => f.warehouse_code === editingProductForm.warehouse_code)
+                    : [{ id: 'p1', code: 'P1', name: 'Piso 1' }]
+                  ).map((fl) => (
+                    <option key={fl.id} value={fl.code}>
+                      {fl.name} ({fl.code})
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1846,34 +1867,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 <input
                   type="text"
                   className="input"
+                  placeholder="Ex: A, B, C..."
                   value={editingProductForm.aisle}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, aisle: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Prateleira
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.shelf}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, shelf: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Nível
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.level}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, level: e.target.value })}
+                  onChange={(e) => setEditingProductForm({ ...editingProductForm, aisle: e.target.value.toUpperCase() })}
                   style={{ width: '100%' }}
                 />
               </div>

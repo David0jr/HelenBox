@@ -1,21 +1,21 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  MapPin,
-  Building2,
   Plus,
   Search,
   ArrowRightLeft,
   Edit2,
   Trash2,
-  Boxes,
   X,
   Check,
-  AlertTriangle,
-  ChevronDown,
+  ChevronRight,
+  MoreHorizontal,
+  Layers,
 } from 'lucide-react';
-import type { Product, ProductVariant, Warehouse, StorageAisle, StorageShelf } from '../shared/types';
+import type { Product, ProductVariant, Warehouse, StorageAisle } from '../shared/types';
 import type { NavTab } from '../widgets/Sidebar/Sidebar';
 import { BackButton } from '../shared/ui/BackButton';
+import { ProductThumb } from '../shared/ui/ProductThumb';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../app/context/AppContext';
 import { TAB_ROUTE_MAP } from '../widgets/Sidebar/Sidebar';
@@ -31,25 +31,31 @@ interface WarehouseMapPageProps {
   onNavigate?: (tab: NavTab) => void;
 }
 
+const SHORT_WAREHOUSE_LABEL = (w: Warehouse) => {
+  const clean = w.name.split('(')[0].replace(/\s*-\s*/g, ' · ').trim();
+  return clean || w.name;
+};
+
+const PAGE_BATCH = 40;
+
 export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
   currentWarehouse: propCurrentWarehouse,
   warehouses: propWarehouses,
   onSelectWarehouse: propOnSelectWarehouse,
   products: propProducts,
-  onGoBack,
+  onOpenRelocateModal: propOnOpenRelocateModal,
   onNavigate: propOnNavigate,
 }) => {
   const navigate = useNavigate();
   const appContext = useApp();
-  const { isMobile } = useViewport();
+  const { isMobile, isCompact } = useViewport();
 
   const warehouses = propWarehouses || appContext.warehouses;
   const currentWarehouse = propCurrentWarehouse || appContext.currentWarehouse;
   const onSelectWarehouse = propOnSelectWarehouse || appContext.setCurrentWarehouse;
   const products = propProducts || appContext.products;
-
+  const storageFloors = appContext.storageFloors;
   const storageAisles = appContext.storageAisles;
-  const storageShelves = appContext.storageShelves;
 
   const onNavigate = (tab: NavTab) => {
     if (propOnNavigate) {
@@ -59,702 +65,649 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
     }
   };
 
-  // Filtro de busca textual
-  const [searchTerm, setSearchTerm] = useState('');
+  const openRelocate = (product: Product, variant?: ProductVariant) => {
+    if (propOnOpenRelocateModal) {
+      propOnOpenRelocateModal(product, variant);
+    } else {
+      appContext.openRelocateModal(product, variant);
+    }
+  };
 
-  // Ruas do galpão ativo
+  // Pisos do galpão ativo
+  const activeFloors = useMemo(() => {
+    const list = storageFloors.filter((f) => f.warehouse_code === currentWarehouse.code);
+    if (list.length > 0) return list;
+    return [
+      {
+        id: `virtual-p1-${currentWarehouse.code}`,
+        warehouse_code: currentWarehouse.code,
+        code: 'P1',
+        name: 'Piso 1',
+      },
+    ];
+  }, [storageFloors, currentWarehouse.code]);
+
+  const [selectedFloorCode, setSelectedFloorCode] = useState<string>('P1');
+
+  const activeFloor = useMemo(() => {
+    return activeFloors.find((f) => f.code === selectedFloorCode) || activeFloors[0];
+  }, [activeFloors, selectedFloorCode]);
+
+  // Ruas do piso ativo no galpão ativo
   const activeAisles = useMemo(() => {
-    return storageAisles.filter((a) => a.warehouse_code === currentWarehouse.code);
-  }, [storageAisles, currentWarehouse.code]);
+    return storageAisles.filter(
+      (a) =>
+        a.warehouse_code === currentWarehouse.code &&
+        (a.floor_code || 'P1') === activeFloor.code
+    );
+  }, [storageAisles, currentWarehouse.code, activeFloor.code]);
 
-  // Rua selecionada (padrão primeira do galpão ou 'A')
   const [selectedAisleCode, setSelectedAisleCode] = useState<string>('A');
+  const [mobileViewingAisle, setMobileViewingAisle] = useState<boolean>(false);
+  const [productSearch, setProductSearch] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_BATCH);
 
-  // Assegurar que a rua selecionada existe no galpão ativo
+  // Dropdown menus (`...`)
+  const [openMenu, setOpenMenu] = useState<'warehouse' | 'floor' | 'aisle' | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [openMenu]);
+
   const activeAisle = useMemo(() => {
-    const match = activeAisles.find((a) => a.code === selectedAisleCode);
-    return match || activeAisles[0] || null;
+    return activeAisles.find((a) => a.code === selectedAisleCode) || activeAisles[0] || null;
   }, [activeAisles, selectedAisleCode]);
 
-  // Armários/prateleiras da rua selecionada
-  const activeShelves = useMemo(() => {
+  // Reset pagination & search when switching warehouse/floor/aisle
+  useEffect(() => {
+    setVisibleCount(PAGE_BATCH);
+    setProductSearch('');
+  }, [currentWarehouse.code, activeFloor.code, activeAisle?.code]);
+
+  // Contagem de ruas por piso
+  const aisleCountByFloor = useMemo(() => {
+    const map = new Map<string, number>();
+    storageAisles.forEach((a) => {
+      if (a.warehouse_code !== currentWarehouse.code) return;
+      const fc = a.floor_code || 'P1';
+      map.set(fc, (map.get(fc) || 0) + 1);
+    });
+    return map;
+  }, [storageAisles, currentWarehouse.code]);
+
+  // Estatísticas de SKUs e peças por rua (no piso ativo)
+  const aisleStats = useMemo(() => {
+    const map = new Map<string, { skuCount: number; totalPieces: number }>();
+    products.forEach((prod) => {
+      prod.variants.forEach((v) => {
+        const wh = v.warehouse_code || 'DEP1';
+        const fl = v.floor || 'P1';
+        const ai = v.aisle || 'A';
+        if (wh === currentWarehouse.code && fl === activeFloor.code) {
+          const prev = map.get(ai) || { skuCount: 0, totalPieces: 0 };
+          prev.skuCount += 1;
+          prev.totalPieces += v.stock_units || 0;
+          map.set(ai, prev);
+        }
+      });
+    });
+    return map;
+  }, [products, currentWarehouse.code, activeFloor.code]);
+
+  // Produtos da rua selecionada
+  const aisleProducts = useMemo(() => {
     if (!activeAisle) return [];
-    return storageShelves.filter(
-      (s) => s.warehouse_code === currentWarehouse.code && s.aisle_code === activeAisle.code
-    );
-  }, [storageShelves, currentWarehouse.code, activeAisle]);
-
-  // Armário selecionado (padrão primeiro ou '01')
-  const [selectedShelfCode, setSelectedShelfCode] = useState<string>('01');
-
-  // Assegurar que o armário selecionado existe na rua ativa
-  const activeShelf = useMemo(() => {
-    const match = activeShelves.find((s) => s.code === selectedShelfCode);
-    return match || activeShelves[0] || null;
-  }, [activeShelves, selectedShelfCode]);
-
-  // Mapeamento dinâmico de produtos alocados por posição
-  // Chave: `${warehouse_code}|${aisle}|${shelf}`
-  const productsByCoordinate = useMemo(() => {
-    const map = new Map<string, { product: Product; variant: ProductVariant }[]>();
+    const list: { product: Product & { variants: ProductVariant[] }; variant: ProductVariant }[] = [];
+    const q = productSearch.trim().toLowerCase();
 
     products.forEach((prod) => {
       prod.variants.forEach((v) => {
         const wh = v.warehouse_code || 'DEP1';
-        const aisle = v.aisle || 'A';
-        const shelf = v.shelf || '01';
-        const key = `${wh}|${aisle}|${shelf}`;
+        const fl = v.floor || 'P1';
+        const ai = v.aisle || 'A';
+        if (wh !== currentWarehouse.code || fl !== activeFloor.code || ai !== activeAisle.code) return;
 
-        const list = map.get(key) || [];
+        if (q) {
+          const hit =
+            prod.name_pt.toLowerCase().includes(q) ||
+            prod.supplier_code.toLowerCase().includes(q) ||
+            v.variant_sku.toLowerCase().includes(q) ||
+            (v.aroma_flavor && v.aroma_flavor.toLowerCase().includes(q)) ||
+            (v.factory_barcode && v.factory_barcode.toLowerCase().includes(q)) ||
+            (v.box_barcode && v.box_barcode.toLowerCase().includes(q));
+          if (!hit) return;
+        }
         list.push({ product: prod, variant: v });
-        map.set(key, list);
       });
     });
+    return list;
+  }, [products, currentWarehouse.code, activeFloor.code, activeAisle, productSearch]);
 
-    return map;
-  }, [products]);
-
-  // Estatísticas agregadas por rua
-  const aisleStats = useMemo(() => {
-    const stats = new Map<string, { skuCount: number; totalPieces: number }>();
-
-    activeAisles.forEach((a) => {
-      let skus = 0;
-      let pieces = 0;
-
-      products.forEach((prod) => {
-        prod.variants.forEach((v) => {
-          const wh = v.warehouse_code || 'DEP1';
-          const aisle = v.aisle || 'A';
-          if (wh === currentWarehouse.code && aisle === a.code) {
-            skus += 1;
-            pieces += v.stock_units || 0;
-          }
-        });
-      });
-
-      stats.set(a.code, { skuCount: skus, totalPieces: pieces });
-    });
-
-    return stats;
-  }, [activeAisles, products, currentWarehouse.code]);
-
-  // Filtro de busca de ruas e armários
-  const displayedAisles = useMemo(() => {
-    if (!searchTerm.trim()) return activeAisles;
-    const q = searchTerm.toLowerCase().trim();
-    return activeAisles.filter(
-      (a) =>
-        a.code.toLowerCase().includes(q) ||
-        a.name.toLowerCase().includes(q) ||
-        (a.description && a.description.toLowerCase().includes(q))
-    );
-  }, [activeAisles, searchTerm]);
-
-  const displayedShelves = useMemo(() => {
-    if (!searchTerm.trim()) return activeShelves;
-    const q = searchTerm.toLowerCase().trim();
-    return activeShelves.filter(
-      (s) =>
-        s.code.toLowerCase().includes(q) ||
-        (s.name && s.name.toLowerCase().includes(q)) ||
-        (s.description && s.description.toLowerCase().includes(q)) ||
-        `p-${s.code}`.toLowerCase().includes(q)
-    );
-  }, [activeShelves, searchTerm]);
-
-  // Estados dos Modais de CRUD
-  const [warehouseModal, setWarehouseModal] = useState<{
-    isOpen: boolean;
+  // ============================================================================
+  // MODAIS CRUD (GALPÃO, PISO, RUA, EXCLUSÃO)
+  // ============================================================================
+  const [whModal, setWhModal] = useState<{
     mode: 'create' | 'edit';
-    data: { id?: string; code: string; name: string; address: string };
+    id?: string;
+    code: string;
+    name: string;
+    address: string;
+  } | null>(null);
+
+  const [floorModal, setFloorModal] = useState<{
+    mode: 'create' | 'edit';
+    id?: string;
+    code: string;
+    name: string;
+    description: string;
   } | null>(null);
 
   const [aisleModal, setAisleModal] = useState<{
-    isOpen: boolean;
     mode: 'create' | 'edit';
-    data: { id?: string; warehouse_code: string; code: string; name: string; description: string };
+    id?: string;
+    code: string;
+    name: string;
+    description: string;
   } | null>(null);
 
-  const [shelfModal, setShelfModal] = useState<{
-    isOpen: boolean;
-    mode: 'create' | 'edit';
-    data: {
-      id?: string;
-      warehouse_code: string;
-      aisle_code: string;
-      code: string;
-      name: string;
-      levels: string;
-      description: string;
-    };
-  } | null>(null);
-
-  const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
-    type: 'warehouse' | 'aisle' | 'shelf';
+  const [deleteTarget, setDeleteTarget] = useState<{
+    type: 'warehouse' | 'floor' | 'aisle';
     id: string;
     title: string;
-    message: string;
+    subtitle: string;
   } | null>(null);
 
-  // Handlers para CRUD de Galpão
+  const openCreateWarehouse = () => {
+    const nextNum = warehouses.length + 1;
+    setOpenMenu(null);
+    setWhModal({
+      mode: 'create',
+      code: `DEP${nextNum}`,
+      name: `Galpão ${nextNum}`,
+      address: '',
+    });
+  };
+
+  const openEditWarehouse = () => {
+    setOpenMenu(null);
+    setWhModal({
+      mode: 'edit',
+      id: currentWarehouse.id,
+      code: currentWarehouse.code,
+      name: currentWarehouse.name,
+      address: currentWarehouse.address || '',
+    });
+  };
+
   const handleSaveWarehouse = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!warehouseModal) return;
-    const { mode, data } = warehouseModal;
+    if (!whModal) return;
+    const cleanCode = whModal.code.trim().toUpperCase() || `DEP${warehouses.length + 1}`;
+    const cleanName = whModal.name.trim() || cleanCode;
 
-    const code = data.code.trim().toUpperCase() || 'DEP1';
-    const name = data.name.trim() || `Galpão ${code}`;
-    const address = data.address.trim() || 'Unidade Helen Color';
-
-    if (mode === 'create') {
+    if (whModal.mode === 'create') {
       const newWh: Warehouse = {
         id: `wh-${Date.now()}`,
-        code,
-        name,
-        address,
+        code: cleanCode,
+        name: cleanName,
+        address: whModal.address.trim() || 'Endereço não informado',
         active: true,
       };
       appContext.addWarehouse(newWh);
       onSelectWarehouse(newWh);
-    } else if (data.id) {
+      setSelectedFloorCode('P1');
+      setSelectedAisleCode('A');
+    } else if (whModal.id) {
       appContext.updateWarehouse({
-        id: data.id,
-        code,
-        name,
-        address,
-        active: true,
+        ...currentWarehouse,
+        id: whModal.id,
+        code: cleanCode,
+        name: cleanName,
+        address: whModal.address.trim() || currentWarehouse.address,
       });
     }
-
-    setWarehouseModal(null);
+    setWhModal(null);
   };
 
-  // Handlers para CRUD de Rua
+  const openCreateFloor = () => {
+    const nextNum = activeFloors.length + 1;
+    setOpenMenu(null);
+    setFloorModal({
+      mode: 'create',
+      code: `P${nextNum}`,
+      name: `Piso ${nextNum}`,
+      description: '',
+    });
+  };
+
+  const openEditFloor = () => {
+    setOpenMenu(null);
+    setFloorModal({
+      mode: 'edit',
+      id: activeFloor.id,
+      code: activeFloor.code,
+      name: activeFloor.name,
+      description: activeFloor.description || '',
+    });
+  };
+
+  const handleSaveFloor = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!floorModal) return;
+    const cleanCode = floorModal.code.trim().toUpperCase() || `P${activeFloors.length + 1}`;
+    const cleanName = floorModal.name.trim() || `Piso ${cleanCode.replace(/^P/i, '')}`;
+
+    if (floorModal.mode === 'create') {
+      appContext.addStorageFloor({
+        warehouse_code: currentWarehouse.code,
+        code: cleanCode,
+        name: cleanName,
+        description: floorModal.description.trim() || undefined,
+      });
+      setSelectedFloorCode(cleanCode);
+      setMobileViewingAisle(false);
+    } else if (floorModal.id) {
+      appContext.updateStorageFloor({
+        id: floorModal.id,
+        warehouse_code: currentWarehouse.code,
+        code: cleanCode,
+        name: cleanName,
+        description: floorModal.description.trim() || undefined,
+      });
+      setSelectedFloorCode(cleanCode);
+    }
+    setFloorModal(null);
+  };
+
+  const openCreateAisle = () => {
+    const existingLetters = new Set(activeAisles.map((a) => a.code.toUpperCase()));
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let nextLetter = `R${activeAisles.length + 1}`;
+    for (const ch of alphabet) {
+      if (!existingLetters.has(ch)) {
+        nextLetter = ch;
+        break;
+      }
+    }
+    setOpenMenu(null);
+    setAisleModal({
+      mode: 'create',
+      code: nextLetter,
+      name: `Rua ${nextLetter}`,
+      description: '',
+    });
+  };
+
+  const openEditAisle = (aisle: StorageAisle) => {
+    setOpenMenu(null);
+    setAisleModal({
+      mode: 'edit',
+      id: aisle.id,
+      code: aisle.code,
+      name: aisle.name,
+      description: aisle.description || '',
+    });
+  };
+
   const handleSaveAisle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!aisleModal) return;
-    const { mode, data } = aisleModal;
+    const cleanCode = aisleModal.code.trim().toUpperCase() || 'A';
+    const cleanName = aisleModal.name.trim() || `Rua ${cleanCode}`;
 
-    const code = data.code.trim().toUpperCase() || 'A';
-    const name = data.name.trim() || `Rua ${code}`;
-    const description = data.description.trim() || undefined;
-
-    if (mode === 'create') {
-      const newAisle: StorageAisle = {
-        id: `aisle-${Date.now()}`,
-        warehouse_code: data.warehouse_code,
-        code,
-        name,
-        description,
-      };
-      appContext.addStorageAisle(newAisle);
-
-      // Criar automaticamente prateleira padrão 01 se for rua nova
-      const defaultShelf: StorageShelf = {
-        id: `shelf-${Date.now()}-01`,
-        warehouse_code: data.warehouse_code,
-        aisle_code: code,
-        code: '01',
-        name: 'Armário 01',
-        levels: ['N1', 'N2', 'N3'],
-      };
-      appContext.addStorageShelf(defaultShelf);
-
-      setSelectedAisleCode(code);
-      setSelectedShelfCode('01');
-    } else if (data.id) {
-      appContext.updateStorageAisle({
-        id: data.id,
-        warehouse_code: data.warehouse_code,
-        code,
-        name,
-        description,
+    if (aisleModal.mode === 'create') {
+      appContext.addStorageAisle({
+        warehouse_code: currentWarehouse.code,
+        floor_code: activeFloor.code,
+        code: cleanCode,
+        name: cleanName,
+        description: aisleModal.description.trim() || undefined,
       });
-      setSelectedAisleCode(code);
+      setSelectedAisleCode(cleanCode);
+    } else if (aisleModal.id) {
+      appContext.updateStorageAisle({
+        id: aisleModal.id,
+        warehouse_code: currentWarehouse.code,
+        floor_code: activeFloor.code,
+        code: cleanCode,
+        name: cleanName,
+        description: aisleModal.description.trim() || undefined,
+      });
+      setSelectedAisleCode(cleanCode);
     }
-
     setAisleModal(null);
   };
 
-  // Handlers para CRUD de Armário / Prateleira
-  const handleSaveShelf = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!shelfModal) return;
-    const { mode, data } = shelfModal;
-
-    const code = data.code.trim().toUpperCase() || '01';
-    const name = data.name.trim() || `Armário ${code}`;
-    const description = data.description.trim() || undefined;
-    const levelsArr = data.levels
-      .split(',')
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    if (mode === 'create') {
-      const newShelf: StorageShelf = {
-        id: `shelf-${Date.now()}`,
-        warehouse_code: data.warehouse_code,
-        aisle_code: data.aisle_code,
-        code,
-        name,
-        levels: levelsArr.length > 0 ? levelsArr : ['N1', 'N2', 'N3'],
-        description,
-      };
-      appContext.addStorageShelf(newShelf);
-      setSelectedShelfCode(code);
-    } else if (data.id) {
-      appContext.updateStorageShelf({
-        id: data.id,
-        warehouse_code: data.warehouse_code,
-        aisle_code: data.aisle_code,
-        code,
-        name,
-        levels: levelsArr.length > 0 ? levelsArr : ['N1', 'N2', 'N3'],
-        description,
-      });
-      setSelectedShelfCode(code);
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.type === 'warehouse') {
+      appContext.deleteWarehouse(deleteTarget.id);
+      setSelectedFloorCode('P1');
+      setSelectedAisleCode('A');
+    } else if (deleteTarget.type === 'floor') {
+      appContext.deleteStorageFloor(deleteTarget.id);
+      setSelectedFloorCode('P1');
+      setMobileViewingAisle(false);
+    } else if (deleteTarget.type === 'aisle') {
+      appContext.deleteStorageAisle(deleteTarget.id);
+      setMobileViewingAisle(false);
     }
-
-    setShelfModal(null);
+    setDeleteTarget(null);
   };
 
-  // Handler de Exclusão Unificado
-  const handleExecuteDelete = () => {
-    if (!deleteConfirmModal) return;
-    const { type, id } = deleteConfirmModal;
-
-    if (type === 'warehouse') {
-      appContext.deleteWarehouse(id);
-    } else if (type === 'aisle') {
-      appContext.deleteStorageAisle(id);
-    } else if (type === 'shelf') {
-      appContext.deleteStorageShelf(id);
-    }
-
-    setDeleteConfirmModal(null);
-  };
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', textAlign: 'left' }}>
-      {/* 1. BARRA SUPERIOR CORPORATIVA HELENBOX */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '14px',
-          paddingBottom: '2px',
-        }}
-      >
-        {/* Lado Esquerdo: Voltar + Seletor Pílula de Galpão + Ação de Novo Galpão */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
-          {onGoBack && !isMobile && <BackButton onClick={onGoBack} />}
-
-          {/* Pílulas de Seleção de Galpão */}
-          <div
-            className="hb-hide-scrollbar"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              background: 'var(--bg-surface-hover)',
-              padding: '4px',
-              borderRadius: 'var(--radius-pill)',
-              border: '1px solid var(--border-light)',
-              gap: '2px',
-              overflowX: 'auto',
-              maxWidth: '100%',
-            }}
-          >
-            {warehouses.map((wh) => {
-              const isActive = wh.code === currentWarehouse.code;
-              return (
-                <button
-                  key={wh.id}
-                  type="button"
-                  onClick={() => onSelectWarehouse(wh)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 16px',
-                    fontSize: '12.5px',
-                    fontWeight: isActive ? 700 : 500,
-                    borderRadius: 'var(--radius-pill)',
-                    border: 'none',
-                    background: isActive ? 'var(--helen-black)' : 'transparent',
-                    color: isActive ? '#FFFFFF' : 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    transition: 'all var(--transition-fast)',
-                  }}
-                >
-                  <Building2 size={13} style={{ opacity: isActive ? 1 : 0.7 }} />
-                  <span>{wh.name || wh.code}</span>
-                  <span
-                    style={{
-                      fontSize: '10.5px',
-                      opacity: 0.75,
-                      fontFamily: 'var(--font-mono)',
-                      fontWeight: 700,
-                      marginLeft: '2px',
-                    }}
-                  >
-                    ({wh.code})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Botão + Novo Galpão */}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() =>
-              setWarehouseModal({
-                isOpen: true,
-                mode: 'create',
-                data: { code: `DEP${warehouses.length + 1}`, name: '', address: '' },
-              })
-            }
-            style={{
-              height: '34px',
-              padding: '0 12px',
-              borderRadius: 'var(--radius-pill)',
-              border: '1px dashed var(--border-light)',
-              fontSize: '12px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-            }}
-            title="Cadastrar novo galpão ou estoque"
-          >
-            <Plus size={13} />
-            <span>Novo Galpão</span>
-          </button>
-
-          {/* Botão Editar Galpão Atual */}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() =>
-              setWarehouseModal({
-                isOpen: true,
-                mode: 'edit',
-                data: {
-                  id: currentWarehouse.id,
-                  code: currentWarehouse.code,
-                  name: currentWarehouse.name,
-                  address: currentWarehouse.address,
-                },
-              })
-            }
-            style={{ width: '32px', height: '32px', padding: 0, borderRadius: '50%' }}
-            title="Editar dados deste galpão"
-          >
-            <Edit2 size={13} />
-          </button>
-
-          {/* Botão Excluir Galpão (apenas se houver mais de 1) */}
-          {warehouses.length > 1 && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() =>
-                setDeleteConfirmModal({
-                  type: 'warehouse',
-                  id: currentWarehouse.id,
-                  title: `Excluir Galpão ${currentWarehouse.name}?`,
-                  message: `Atenção: remover este galpão (${currentWarehouse.code}) afetará a visualização das ruas associadas. Tem certeza?`,
-                })
-              }
-              style={{ width: '32px', height: '32px', padding: 0, borderRadius: '50%', color: 'var(--color-danger)' }}
-              title="Excluir este galpão"
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
-        </div>
-
-        {/* Lado Direito: Busca + Ações Rápidas (+ Nova Rua, + Novo Armário, Realocar) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 auto', justifyContent: isMobile ? 'stretch' : 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', minWidth: '160px', maxWidth: isMobile ? '100%' : '300px', flex: isMobile ? '1 1 100%' : '1 1 auto' }}>
-            <input
-              type="text"
-              placeholder="Buscar rua ou armário..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              style={{
-                width: '100%',
-                height: '38px',
-                padding: '0 14px 0 34px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1px solid var(--border-light)',
-                background: 'var(--bg-input)',
-                color: 'var(--text-primary)',
-                fontSize: '12.5px',
-                outline: 'none',
-              }}
-            />
-            <Search
-              size={13}
-              color="var(--text-muted)"
-              style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() =>
-              setAisleModal({
-                isOpen: true,
-                mode: 'create',
-                data: {
-                  warehouse_code: currentWarehouse.code,
-                  code: String.fromCharCode(65 + activeAisles.length),
-                  name: `Rua ${String.fromCharCode(65 + activeAisles.length)}`,
-                  description: '',
-                },
-              })
-            }
-            style={{
-              height: '38px',
-              padding: '0 14px',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: '12px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Plus size={14} />
-            <span>Nova Rua</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              if (!activeAisle) return;
-              const nextNumber = String(activeShelves.length + 1).padStart(2, '0');
-              setShelfModal({
-                isOpen: true,
-                mode: 'create',
-                data: {
-                  warehouse_code: currentWarehouse.code,
-                  aisle_code: activeAisle.code,
-                  code: nextNumber,
-                  name: `Armário ${nextNumber}`,
-                  levels: 'N1, N2, N3',
-                  description: '',
-                },
-              });
-            }}
-            style={{
-              height: '38px',
-              padding: '0 14px',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: '12px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Plus size={14} />
-            <span>Novo Armário</span>
-          </button>
-
-          {onNavigate && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onNavigate('relocate')}
-              style={{
-                height: '38px',
-                padding: '0 16px',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <ArrowRightLeft size={14} />
-              <span>Realocar Carga</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 2. NÍVEL 1: RUAS DO GALPÃO ATIVO */}
-      <div className="card" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-card)' }}>
+  // ============================================================================
+  // RENDER: PAINEL DE PRODUTOS DA RUA SELECIONADA
+  // ============================================================================
+  const renderAisleDetailPanel = () => {
+    if (!activeAisle) {
+      return (
         <div
+          className="card"
           style={{
+            padding: '40px 24px',
+            borderRadius: '16px',
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '14px',
-            flexWrap: 'wrap',
-            gap: '8px',
+            justifyContent: 'center',
+            textAlign: 'center',
+            gap: '12px',
           }}
         >
-          <div>
-            <h2 style={{ fontSize: '15px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-              Corredores & Ruas ({currentWarehouse.name})
-            </h2>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-              Selecione uma rua para visualizar e gerenciar seus armários e prateleiras
+          <div
+            style={{
+              width: '44px',
+              height: '44px',
+              borderRadius: '12px',
+              background: 'var(--bg-surface-hover)',
+              border: '1px solid var(--border-light)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <Layers size={20} />
+          </div>
+          <div style={{ fontSize: '14.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+            Nenhuma rua cadastrada em {activeFloor.name}
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={openCreateAisle}
+            style={{ borderRadius: '10px', minHeight: '40px', fontSize: '13px' }}
+          >
+            <Plus size={15} />
+            <span>Adicionar Rua</span>
+          </button>
+        </div>
+      );
+    }
+
+    const visibleItems = aisleProducts.slice(0, visibleCount);
+    const hasMore = aisleProducts.length > visibleCount;
+
+    return (
+      <div
+        className="card"
+        style={{
+          padding: 0,
+          borderRadius: isMobile ? '14px' : '16px',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {/* Header da Rua */}
+        <div
+          style={{
+            padding: isMobile ? '14px 16px' : '18px 20px',
+            borderBottom: '1px solid var(--border-light)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              {isMobile && (
+                <BackButton
+                  variant="icon"
+                  onClick={() => setMobileViewingAisle(false)}
+                  ariaLabel="Voltar para ruas"
+                />
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2
+                    style={{
+                      fontSize: isMobile ? '15.5px' : '16px',
+                      fontWeight: 700,
+                      margin: 0,
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {activeAisle.name} · {activeFloor.name}
+                  </h2>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {aisleProducts.length.toLocaleString('pt-BR')}{' '}
+                    {aisleProducts.length === 1 ? 'produto' : 'produtos'}
+                  </span>
+                </div>
+                {activeAisle.description && (
+                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    {activeAisle.description}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Menu discreto (...) da Rua */}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="hb-icon-btn"
+                onClick={() => setOpenMenu(openMenu === 'aisle' ? null : 'aisle')}
+                aria-label="Opções da rua"
+                style={{ width: '34px', height: '34px' }}
+              >
+                <MoreHorizontal size={16} />
+              </button>
+
+              {openMenu === 'aisle' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: '40px',
+                    width: '176px',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-light)',
+                    borderRadius: '12px',
+                    boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12)',
+                    padding: '6px',
+                    zIndex: 50,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openEditAisle(activeAisle)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      fontSize: '12.5px',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Edit2 size={13.5} color="var(--text-secondary)" />
+                    <span>Editar rua</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setDeleteTarget({
+                        type: 'aisle',
+                        id: activeAisle.id,
+                        title: `Excluir ${activeAisle.name}?`,
+                        subtitle: `${activeAisle.name} será removida de ${activeFloor.name} (${currentWarehouse.code}).`,
+                      });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--color-danger)',
+                      fontSize: '12.5px',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Trash2 size={13.5} />
+                    <span>Excluir rua</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
-            {displayedAisles.length} {displayedAisles.length === 1 ? 'rua cadastrada' : 'ruas cadastradas'}
+          {/* Busca dentro da rua */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              height: '40px',
+              padding: '0 12px',
+              borderRadius: '10px',
+              border: '1px solid var(--border-light)',
+              background: 'var(--bg-surface-hover)',
+            }}
+          >
+            <Search size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+            <input
+              type="text"
+              placeholder="Buscar produto nesta rua..."
+              value={productSearch}
+              onChange={(e) => {
+                setProductSearch(e.target.value);
+                setVisibleCount(PAGE_BATCH);
+              }}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: 'none',
+                outline: 'none',
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: isMobile ? '16px' : '13px',
+              }}
+            />
+            {productSearch && (
+              <button
+                type="button"
+                onClick={() => setProductSearch('')}
+                style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px' }}
+                aria-label="Limpar busca"
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
         </div>
 
-        {displayedAisles.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)' }}>
-            <MapPin size={32} style={{ margin: '0 auto 8px', opacity: 0.3 }} />
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Nenhuma rua encontrada neste galpão
+        {/* Lista de Produtos Alocados na Rua */}
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {visibleItems.length === 0 ? (
+            <div
+              style={{
+                padding: '36px 20px',
+                textAlign: 'center',
+                fontSize: '13px',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {productSearch
+                ? `Nenhum produto encontrado para "${productSearch}" em ${activeAisle.name}.`
+                : `Nenhum produto alocado em ${activeAisle.name} (${activeFloor.name}).`}
             </div>
-            <div style={{ fontSize: '12px', marginTop: '4px' }}>
-              Clique em "+ Nova Rua" para começar a mapear o seu galpão.
-            </div>
-          </div>
-        ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(230px, 1fr))',
-              gap: isMobile ? '10px' : '12px',
-            }}
-          >
-            {displayedAisles.map((a) => {
-              const isSelected = activeAisle?.code === a.code;
-              const stats = aisleStats.get(a.code) || { skuCount: 0, totalPieces: 0 };
-              const shelfCount = storageShelves.filter(
-                (s) => s.warehouse_code === currentWarehouse.code && s.aisle_code === a.code
-              ).length;
-
+          ) : (
+            visibleItems.map(({ product, variant }, idx) => {
+              const stock = variant.stock_units || 0;
+              const img = variant.image_url || product.image_url;
               return (
                 <div
-                  key={a.id}
-                  onClick={() => {
-                    setSelectedAisleCode(a.code);
-                    // Selecionar o primeiro armário daquela rua
-                    const firstShelf = storageShelves.find(
-                      (s) => s.warehouse_code === currentWarehouse.code && s.aisle_code === a.code
-                    );
-                    if (firstShelf) setSelectedShelfCode(firstShelf.code);
-                  }}
+                  key={variant.id}
+                  onClick={() => appContext.openDetailModal(product, variant)}
                   style={{
-                    padding: '14px 16px',
-                    borderRadius: '12px',
-                    border: isSelected ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
-                    background: isSelected ? 'var(--bg-surface-hover)' : 'var(--bg-card)',
-                    boxShadow: 'none',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                    position: 'relative',
+                    padding: isMobile ? '12px 16px' : '13px 20px',
+                    borderBottom:
+                      idx < visibleItems.length - 1 ? '1px solid var(--border-subtle)' : 'none',
                     display: 'flex',
-                    flexDirection: 'column',
+                    alignItems: 'center',
                     justifyContent: 'space-between',
-                    minHeight: '86px',
+                    gap: '12px',
+                    cursor: 'pointer',
+                    background: 'var(--bg-card)',
+                    transition: 'background var(--transition-fast)',
                   }}
                 >
-                  {/* Linha Superior: Nome da Rua + Ações Discretas */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span
-                        style={{
-                          fontSize: '14.5px',
-                          fontWeight: 800,
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        {a.name || `Rua ${a.code}`}
-                      </span>
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          background: 'var(--bg-card)',
-                          border: '1px solid var(--border-light)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        {a.code}
-                      </span>
-                    </div>
-
-                    <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() =>
-                          setAisleModal({
-                            isOpen: true,
-                            mode: 'edit',
-                            data: {
-                              id: a.id,
-                              warehouse_code: a.warehouse_code,
-                              code: a.code,
-                              name: a.name,
-                              description: a.description || '',
-                            },
-                          })
-                        }
-                        style={{ width: '26px', height: '26px', padding: 0, borderRadius: '50%' }}
-                        title="Editar rua"
-                      >
-                        <Edit2 size={12} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() =>
-                          setDeleteConfirmModal({
-                            type: 'aisle',
-                            id: a.id,
-                            title: `Excluir Rua ${a.name}?`,
-                            message: `Deseja excluir a Rua ${a.name} (${a.code}) deste galpão? Todos os armários e prateleiras vinculados a ela serão removidos.`,
-                          })
-                        }
-                        style={{ width: '26px', height: '26px', padding: 0, borderRadius: '50%', color: 'var(--color-danger)' }}
-                        title="Excluir rua"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Linha Inferior: Quantidade de Armários e Total em Peças */}
-                  <div style={{ marginTop: '8px' }}>
-                    <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      {shelfCount} {shelfCount === 1 ? 'armário' : 'armários'} •{' '}
-                      <span style={{ color: stats.skuCount > 0 ? '#10B981' : 'var(--text-muted)' }}>
-                        {stats.skuCount} {stats.skuCount === 1 ? 'SKU' : 'SKUs'} ({stats.totalPieces.toLocaleString('pt-BR')} pç)
-                      </span>
-                    </div>
-                    {a.description && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                    <ProductThumb
+                      src={img}
+                      alt={variant.variant_sku}
+                      hexColor={variant.hex_color}
+                      size={40}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div
                         style={{
-                          fontSize: '11px',
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                          color: 'var(--text-primary)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {product.name_pt}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '11.5px',
                           color: 'var(--text-muted)',
                           marginTop: '2px',
                           whiteSpace: 'nowrap',
@@ -762,1043 +715,1075 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {a.description}
+                        {variant.variant_sku} · {currentWarehouse.code} · {activeFloor.code} · {activeAisle.name}
                       </div>
-                    )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '8px' : '14px', flexShrink: 0 }}>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {stock.toLocaleString('pt-BR')} pç
+                      </div>
+                      {variant.boxes_count ? (
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          {variant.boxes_count} cx
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openRelocate(product, variant);
+                      }}
+                      style={{
+                        minHeight: '32px',
+                        padding: '0 12px',
+                        borderRadius: '9px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Realocar
+                    </button>
                   </div>
                 </div>
               );
+            })
+          )}
+
+          {hasMore && (
+            <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border-subtle)', textAlign: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setVisibleCount((c) => c + PAGE_BATCH)}
+                style={{ minHeight: '36px', borderRadius: '10px', fontSize: '12.5px' }}
+              >
+                Carregar mais ({aisleProducts.length - visibleCount} restantes)
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div ref={menuContainerRef} style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px' }}>
+      {/* BARRA SUPERIOR: GALPÕES + AÇÕES PRINCIPAIS */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: isCompact ? 'column' : 'row',
+          alignItems: isCompact ? 'stretch' : 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+        }}
+      >
+        {/* Seletor de Galpões + Novo Galpão + Menu */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
+            overflowX: isMobile ? 'auto' : 'visible',
+          }}
+          className={isMobile ? 'hb-hide-scrollbar' : undefined}
+        >
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '4px',
+              borderRadius: 'var(--radius-pill)',
+              background: 'var(--bg-surface-hover)',
+              border: '1px solid var(--border-light)',
+              flexShrink: 0,
+            }}
+          >
+            {warehouses.map((w) => {
+              const active = w.id === currentWarehouse.id;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectWarehouse(w);
+                    setSelectedFloorCode('P1');
+                    setSelectedAisleCode('A');
+                    setMobileViewingAisle(false);
+                    setOpenMenu(null);
+                  }}
+                  style={{
+                    height: '32px',
+                    padding: isMobile ? '0 12px' : '0 14px',
+                    borderRadius: 'var(--radius-pill)',
+                    border: 'none',
+                    background: active ? 'var(--helen-black)' : 'transparent',
+                    color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                    fontSize: '12.5px',
+                    fontWeight: active ? 600 : 500,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    transition: 'all var(--transition-fast)',
+                  }}
+                >
+                  {isMobile ? w.name.split('-')[0].split('(')[0].trim() : SHORT_WAREHOUSE_LABEL(w)}
+                </button>
+              );
             })}
+          </div>
+
+          <button
+            type="button"
+            onClick={openCreateWarehouse}
+            style={{
+              height: '36px',
+              padding: '0 12px',
+              borderRadius: 'var(--radius-pill)',
+              border: '1px dashed var(--border-hover)',
+              background: 'transparent',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            <Plus size={13.5} />
+            <span>Galpão</span>
+          </button>
+
+          {/* Menu (...) do Galpão */}
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="hb-icon-btn"
+              onClick={() => setOpenMenu(openMenu === 'warehouse' ? null : 'warehouse')}
+              aria-label="Opções do galpão"
+              style={{ width: '34px', height: '34px' }}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+
+            {openMenu === 'warehouse' && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: isMobile ? 'auto' : 0,
+                  right: isMobile ? 0 : 'auto',
+                  top: '40px',
+                  width: '180px',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-light)',
+                  borderRadius: '12px',
+                  boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12)',
+                  padding: '6px',
+                  zIndex: 50,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={openEditWarehouse}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '12.5px',
+                    fontWeight: 500,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Edit2 size={13.5} color="var(--text-secondary)" />
+                  <span>Editar galpão</span>
+                </button>
+                {warehouses.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setDeleteTarget({
+                        type: 'warehouse',
+                        id: currentWarehouse.id,
+                        title: `Excluir ${currentWarehouse.name}?`,
+                        subtitle: 'O galpão será removido da lista de depósitos ativos.',
+                      });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--color-danger)',
+                      fontSize: '12.5px',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Trash2 size={13.5} />
+                    <span>Excluir galpão</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Ações à direita (Desktop/Tablet) */}
+        {!isMobile && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={openCreateAisle}
+              style={{ height: '38px', borderRadius: '10px', padding: '0 14px', fontSize: '12.5px' }}
+            >
+              <Plus size={14} />
+              <span>Nova Rua</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onNavigate('relocate')}
+              style={{ height: '38px', borderRadius: '10px', padding: '0 16px', fontSize: '12.5px' }}
+            >
+              <ArrowRightLeft size={14} />
+              <span>Realocar Carga</span>
+            </button>
           </div>
         )}
       </div>
 
-      {/* 3. NÍVEL 2: ARMÁRIOS / PRATELEIRAS DA RUA SELECIONADA */}
-      {activeAisle && (
-        <div className="card" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-card)' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '14px',
-              flexWrap: 'wrap',
-              gap: '8px',
-            }}
-          >
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                Armários & Prateleiras na {activeAisle.name || `Rua ${activeAisle.code}`}
-              </h3>
-              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                Gerencie os armários, prateleiras e níveis físicos cadastrados nesta rua
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                const nextNumber = String(activeShelves.length + 1).padStart(2, '0');
-                setShelfModal({
-                  isOpen: true,
-                  mode: 'create',
-                  data: {
-                    warehouse_code: currentWarehouse.code,
-                    aisle_code: activeAisle.code,
-                    code: nextNumber,
-                    name: `Armário ${nextNumber}`,
-                    levels: 'N1, N2, N3',
-                    description: '',
-                  },
-                });
-              }}
-              style={{
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '11.5px',
-                padding: '4px 12px',
-                border: '1px dashed var(--border-light)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-              }}
-            >
-              <Plus size={13} />
-              <span>Adicionar Armário</span>
-            </button>
-          </div>
-
-          {displayedShelves.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '28px 16px', color: 'var(--text-muted)' }}>
-              <Boxes size={28} style={{ margin: '0 auto 6px', opacity: 0.3 }} />
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Nenhum armário cadastrado na {activeAisle.name}
-              </div>
-              <div style={{ fontSize: '11.5px', marginTop: '2px' }}>
-                Clique em "+ Adicionar Armário" para criar estantes ou prateleiras nesta rua.
-              </div>
-            </div>
-          ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(200px, 1fr))',
-                gap: isMobile ? '10px' : '12px',
-              }}
-            >
-              {displayedShelves.map((sh) => {
-                const isSelected = activeShelf?.code === sh.code;
-                const coordKey = `${currentWarehouse.code}|${activeAisle.code}|${sh.code}`;
-                const productsInShelf = productsByCoordinate.get(coordKey) || [];
-                const totalUnits = productsInShelf.reduce((acc, curr) => acc + (curr.variant.stock_units || 0), 0);
-                const hasProducts = productsInShelf.length > 0;
-
-                return (
-                  <div
-                    key={sh.id}
-                    onClick={() => setSelectedShelfCode(sh.code)}
+      {/* BARRA DE PISOS / ANDARES (Piso 1 · Piso 2 · Piso 3 · +) */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          borderBottom: '1px solid var(--border-light)',
+          gap: '12px',
+        }}
+      >
+        <div
+          className="hb-hide-scrollbar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: isMobile ? '16px' : '22px',
+            overflowX: 'auto',
+          }}
+        >
+          {activeFloors.map((fl) => {
+            const active = fl.code === activeFloor.code;
+            const count = aisleCountByFloor.get(fl.code) || 0;
+            return (
+              <button
+                key={fl.id}
+                type="button"
+                onClick={() => {
+                  setSelectedFloorCode(fl.code);
+                  setMobileViewingAisle(false);
+                  setOpenMenu(null);
+                }}
+                style={{
+                  position: 'relative',
+                  padding: '10px 2px 12px',
+                  border: 'none',
+                  borderBottom: active ? '2px solid var(--helen-black)' : '2px solid transparent',
+                  background: 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: '13.5px',
+                  fontWeight: active ? 700 : 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  transition: 'color var(--transition-fast)',
+                }}
+              >
+                <span>{fl.name}</span>
+                {!isMobile && (
+                  <span
                     style={{
-                      padding: '14px 16px',
-                      borderRadius: '12px',
-                      border: isSelected ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
-                      background: isSelected ? 'var(--bg-surface-hover)' : 'var(--bg-card)',
-                      boxShadow: 'none',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                      position: 'relative',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      padding: '2px 7px',
+                      borderRadius: '9999px',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      color: 'var(--text-muted)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
-                        {sh.name || `Armário ${sh.code}`}
-                      </div>
+                    {count} {count === 1 ? 'rua' : 'ruas'}
+                  </span>
+                )}
+              </button>
+            );
+          })}
 
-                      <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() =>
-                            setShelfModal({
-                              isOpen: true,
-                              mode: 'edit',
-                              data: {
-                                id: sh.id,
-                                warehouse_code: sh.warehouse_code,
-                                aisle_code: sh.aisle_code,
-                                code: sh.code,
-                                name: sh.name || `Armário ${sh.code}`,
-                                levels: (sh.levels || ['N1', 'N2', 'N3']).join(', '),
-                                description: sh.description || '',
-                              },
-                            })
-                          }
-                          style={{ width: '24px', height: '24px', padding: 0, borderRadius: '50%' }}
-                          title="Editar armário"
-                        >
-                          <Edit2 size={11.5} />
-                        </button>
+          <button
+            type="button"
+            onClick={openCreateFloor}
+            title="Adicionar novo piso / andar"
+            aria-label="Adicionar novo piso"
+            style={{
+              width: '28px',
+              height: '28px',
+              marginBottom: '2px',
+              borderRadius: '9999px',
+              border: '1px solid var(--border-light)',
+              background: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
 
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() =>
-                            setDeleteConfirmModal({
-                              type: 'shelf',
-                              id: sh.id,
-                              title: `Excluir Armário ${sh.code}?`,
-                              message: `Deseja remover o Armário/Prateleira ${sh.code} da Rua ${activeAisle.name}?`,
-                            })
-                          }
-                          style={{ width: '24px', height: '24px', padding: 0, borderRadius: '50%', color: 'var(--color-danger)' }}
-                          title="Excluir armário"
-                        >
-                          <Trash2 size={11.5} />
-                        </button>
-                      </div>
-                    </div>
+        {/* Menu discreto do Piso ativo (Editar / Excluir Piso) */}
+        <div style={{ position: 'relative', flexShrink: 0, paddingBottom: '4px' }}>
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'floor' ? null : 'floor')}
+            aria-label="Opções do piso"
+            style={{
+              height: '28px',
+              padding: '0 8px',
+              borderRadius: '8px',
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--text-muted)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <MoreHorizontal size={16} />
+          </button>
 
-                    <div
-                      style={{
-                        fontSize: '20px',
-                        fontWeight: 800,
-                        color: 'var(--text-primary)',
-                        marginTop: '4px',
-                      }}
-                    >
-                      P-{sh.code}
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
-                      {hasProducts ? (
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 7px',
-                            borderRadius: '5px',
-                            background: 'rgba(16, 185, 129, 0.12)',
-                            color: '#10B981',
-                          }}
-                        >
-                          {productsInShelf.length} {productsInShelf.length === 1 ? 'SKU' : 'SKUs'} ({totalUnits.toLocaleString('pt-BR')} pç)
-                        </span>
-                      ) : (
-                        <span
-                          style={{
-                            fontSize: '10.5px',
-                            fontWeight: 600,
-                            padding: '2px 7px',
-                            borderRadius: '5px',
-                            background: 'var(--bg-surface-hover)',
-                            color: 'var(--text-muted)',
-                            border: '1px solid var(--border-light)',
-                          }}
-                        >
-                          Vazio / Disponível
-                        </span>
-                      )}
-                    </div>
-
-                    {sh.levels && sh.levels.length > 0 && (
-                      <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '6px', fontWeight: 500 }}>
-                        Níveis: {sh.levels.join(' • ')}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+          {openMenu === 'floor' && (
+            <div
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: '34px',
+                width: '176px',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-light)',
+                borderRadius: '12px',
+                boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12)',
+                padding: '6px',
+                zIndex: 50,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '2px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={openEditFloor}
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: '12.5px',
+                  fontWeight: 500,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <Edit2 size={13.5} color="var(--text-secondary)" />
+                <span>Editar {activeFloor.name}</span>
+              </button>
+              {activeFloors.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setDeleteTarget({
+                      type: 'floor',
+                      id: activeFloor.id,
+                      title: `Excluir ${activeFloor.name}?`,
+                      subtitle: `Todas as ruas vinculadas a ${activeFloor.name} serão removidas deste galpão.`,
+                    });
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--color-danger)',
+                    fontSize: '12.5px',
+                    fontWeight: 500,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Trash2 size={13.5} />
+                  <span>Excluir piso</span>
+                </button>
+              )}
             </div>
           )}
         </div>
-      )}
+      </div>
 
-      {/* ========================================================================= */}
-      {/* MODAL 1: CADASTRAR OU EDITAR GALPÃO (ESTOQUE)                             */}
-      {/* ========================================================================= */}
-      {warehouseModal && (
+      {/* ÁREA PRINCIPAL: MASTER-DETAIL (Desktop) OU PILHA COM VOLTAR (Mobile) */}
+      {isMobile && mobileViewingAisle ? (
+        renderAisleDetailPanel()
+      ) : (
         <div
-          className="modal-overlay"
-          onClick={() => setWarehouseModal(null)}
           style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 120,
-            padding: '16px',
+            display: 'grid',
+            gridTemplateColumns: isCompact ? '1fr' : 'minmax(290px, 38%) 1fr',
+            gap: isMobile ? '14px' : '20px',
+            alignItems: 'start',
           }}
         >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveWarehouse}
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              padding: '28px',
-              borderRadius: '20px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: '0 25px 60px -10px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '20px',
-              textAlign: 'left',
-            }}
-          >
-            {/* Cabeçalho Limpo no Padrão HelenBox */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: '14px', borderBottom: '1px solid var(--border-light)' }}>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--helen-red)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  {warehouseModal.mode === 'create' ? 'NOVO ESTOQUE' : 'EDITAR GALPÃO'}
-                </div>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, margin: '3px 0 0', color: 'var(--text-primary)', letterSpacing: '-0.3px' }}>
-                  {warehouseModal.mode === 'create' ? 'Cadastrar Novo Galpão' : warehouseModal.data.name || `Galpão ${warehouseModal.data.code}`}
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setWarehouseModal(null)}
-                style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
-              >
-                <X size={16} />
-              </button>
+          {/* COLUNA ESQUERDA: RUAS DO PISO ATIVO */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '0 2px',
+              }}
+            >
+              <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Ruas · {activeFloor.name}
+              </span>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                ({activeAisles.length})
+              </span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '14px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Código <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="DEP1"
-                  value={warehouseModal.data.code}
-                  onChange={(e) =>
-                    setWarehouseModal({
-                      ...warehouseModal,
-                      data: { ...warehouseModal.data, code: e.target.value.toUpperCase() },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 800,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Nome do Galpão <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: Galpão 1 - Matriz (São Paulo)"
-                  value={warehouseModal.data.name}
-                  onChange={(e) =>
-                    setWarehouseModal({
-                      ...warehouseModal,
-                      data: { ...warehouseModal.data, name: e.target.value },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                Endereço / Identificação do Local
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: Av. das Nações, 1420 - Galpão 4, SP"
-                value={warehouseModal.data.address}
-                onChange={(e) =>
-                  setWarehouseModal({
-                    ...warehouseModal,
-                    data: { ...warehouseModal.data, address: e.target.value },
-                  })
-                }
-                style={{
-                  width: '100%',
-                  height: '42px',
-                  padding: '0 14px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  outline: 'none',
-                }}
-              />
-            </div>
-
-            {/* Rodapé de Ações */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px', paddingTop: '16px', borderTop: '1px solid var(--border-light)' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setWarehouseModal(null)}
-                style={{ height: '40px', padding: '0 20px', borderRadius: 'var(--radius-pill)', fontSize: '13px' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                style={{
-                  height: '40px',
-                  padding: '0 22px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '13px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'var(--helen-black)',
-                  boxShadow: 'none',
-                }}
-              >
-                <Check size={15} />
-                <span>{warehouseModal.mode === 'create' ? 'Cadastrar Galpão' : 'Salvar Alterações'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL 2: CADASTRAR OU EDITAR RUA                                          */}
-      {/* ========================================================================= */}
-      {aisleModal && (
-        <div
-          className="modal-overlay"
-          onClick={() => setAisleModal(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 120,
-            padding: '16px',
-          }}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveAisle}
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              padding: '28px',
-              borderRadius: '20px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: '0 25px 60px -10px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '20px',
-              textAlign: 'left',
-            }}
-          >
-            {/* Cabeçalho Limpo no Padrão HelenBox */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: '14px', borderBottom: '1px solid var(--border-light)' }}>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--helen-red)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  {aisleModal.mode === 'create' ? 'NOVO CORREDOR' : 'EDITAR RUA'}
-                </div>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, margin: '3px 0 0', color: 'var(--text-primary)', letterSpacing: '-0.3px' }}>
-                  {aisleModal.mode === 'create' ? 'Cadastrar Nova Rua' : aisleModal.data.name || `Rua ${aisleModal.data.code}`}
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setAisleModal(null)}
-                style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                Galpão de Destino <span style={{ color: 'var(--helen-red)' }}>*</span>
-              </label>
-              <div style={{ position: 'relative' }}>
-                <select
-                  value={aisleModal.data.warehouse_code}
-                  onChange={(e) =>
-                    setAisleModal({
-                      ...aisleModal,
-                      data: { ...aisleModal.data, warehouse_code: e.target.value },
-                    })
-                  }
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 34px 0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    outline: 'none',
-                    appearance: 'none',
-                    WebkitAppearance: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.code}>
-                      {w.name} ({w.code})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={15}
-                  color="var(--text-muted)"
-                  style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '14px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Código da Rua <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: A, B, E"
-                  value={aisleModal.data.code}
-                  onChange={(e) =>
-                    setAisleModal({
-                      ...aisleModal,
-                      data: {
-                        ...aisleModal.data,
-                        code: e.target.value.toUpperCase(),
-                        name:
-                          aisleModal.mode === 'create'
-                            ? `Rua ${e.target.value.toUpperCase()}`
-                            : aisleModal.data.name,
-                      },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 800,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Nome de Exibição <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: Rua E - Acessórios"
-                  value={aisleModal.data.name}
-                  onChange={(e) =>
-                    setAisleModal({
-                      ...aisleModal,
-                      data: { ...aisleModal.data, name: e.target.value },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                Descrição / Categoria de Itens
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: Esmaltes em Gel, Pincéis, Lixas, Cabines..."
-                value={aisleModal.data.description}
-                onChange={(e) =>
-                  setAisleModal({
-                    ...aisleModal,
-                    data: { ...aisleModal.data, description: e.target.value },
-                  })
-                }
-                style={{
-                  width: '100%',
-                  height: '42px',
-                  padding: '0 14px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--border-light)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  outline: 'none',
-                }}
-              />
-            </div>
-
-            {/* Rodapé de Ações */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px', paddingTop: '16px', borderTop: '1px solid var(--border-light)' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setAisleModal(null)}
-                style={{ height: '40px', padding: '0 20px', borderRadius: 'var(--radius-pill)', fontSize: '13px' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                style={{
-                  height: '40px',
-                  padding: '0 22px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '13px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'var(--helen-black)',
-                  boxShadow: 'none',
-                }}
-              >
-                <Check size={15} />
-                <span>{aisleModal.mode === 'create' ? 'Cadastrar Rua' : 'Salvar Alterações'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL 3: CADASTRAR OU EDITAR ARMÁRIO / PRATELEIRA                         */}
-      {/* ========================================================================= */}
-      {shelfModal && (
-        <div
-          className="modal-overlay"
-          onClick={() => setShelfModal(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 120,
-            padding: '16px',
-          }}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveShelf}
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              padding: '24px 28px',
-              borderRadius: '20px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: '0 25px 60px -10px rgba(0, 0, 0, 0.25)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '18px',
-              textAlign: 'left',
-            }}
-          >
-            {/* Cabeçalho Limpo no Padrão HelenBox */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: '14px', borderBottom: '1px solid var(--border-light)' }}>
-              <div>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    color: 'var(--helen-red)',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.06em',
-                  }}
-                >
-                  {shelfModal.mode === 'create' ? 'NOVO CADASTRO' : 'EDITAR ARMÁRIO'}
-                </div>
-                <h3
-                  style={{
-                    fontSize: '18px',
-                    fontWeight: 800,
-                    margin: '3px 0 0',
-                    color: 'var(--text-primary)',
-                    letterSpacing: '-0.3px',
-                  }}
-                >
-                  {shelfModal.mode === 'create' ? 'Cadastrar Novo Armário' : shelfModal.data.name || `Armário ${shelfModal.data.code}`}
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShelfModal(null)}
-                style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Galpão e Rua de Armazenamento */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Galpão <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <select
-                    value={shelfModal.data.warehouse_code}
-                    onChange={(e) =>
-                      setShelfModal({
-                        ...shelfModal,
-                        data: { ...shelfModal.data, warehouse_code: e.target.value },
-                      })
-                    }
-                    style={{
-                      width: '100%',
-                      height: '42px',
-                      padding: '0 34px 0 14px',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-light)',
-                      background: 'var(--bg-input)',
-                      color: 'var(--text-primary)',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                      outline: 'none',
-                      appearance: 'none',
-                      WebkitAppearance: 'none',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {warehouses.map((w) => (
-                      <option key={w.id} value={w.code}>
-                        {w.name} ({w.code})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={15}
-                    color="var(--text-muted)"
-                    style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Rua de Armazenamento <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <select
-                    value={shelfModal.data.aisle_code}
-                    onChange={(e) =>
-                      setShelfModal({
-                        ...shelfModal,
-                        data: { ...shelfModal.data, aisle_code: e.target.value },
-                      })
-                    }
-                    style={{
-                      width: '100%',
-                      height: '42px',
-                      padding: '0 34px 0 14px',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-light)',
-                      background: 'var(--bg-input)',
-                      color: 'var(--text-primary)',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                      outline: 'none',
-                      appearance: 'none',
-                      WebkitAppearance: 'none',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {storageAisles
-                      .filter((a) => a.warehouse_code === shelfModal.data.warehouse_code)
-                      .map((a) => (
-                        <option key={a.id} value={a.code}>
-                          {a.name || `Rua ${a.code}`}
-                        </option>
-                      ))}
-                  </select>
-                  <ChevronDown
-                    size={15}
-                    color="var(--text-muted)"
-                    style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Número / Código e Nome de Identificação */}
-            <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '12px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Número / Código <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="01"
-                  value={shelfModal.data.code}
-                  onChange={(e) =>
-                    setShelfModal({
-                      ...shelfModal,
-                      data: {
-                        ...shelfModal.data,
-                        code: e.target.value.toUpperCase(),
-                        name:
-                          shelfModal.mode === 'create'
-                            ? `Armário ${e.target.value.toUpperCase()}`
-                            : shelfModal.data.name,
-                      },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 800,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  Nome de Identificação <span style={{ color: 'var(--helen-red)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: Armário 01 ou Prateleira 01"
-                  value={shelfModal.data.name}
-                  onChange={(e) =>
-                    setShelfModal({
-                      ...shelfModal,
-                      data: { ...shelfModal.data, name: e.target.value },
-                    })
-                  }
-                  required
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    padding: '0 14px',
-                    borderRadius: '10px',
-                    border: '1px solid var(--border-light)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    outline: 'none',
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Níveis do Armário com Seleção Direta */}
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Níveis Físicos do Armário
-                </label>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  Selecione os andares do armário
-                </span>
-              </div>
-
-              {/* Pílulas de Seleção Direta de Níveis */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {[
-                  { id: 'N1', label: 'N1 (Inferior / Picking)' },
-                  { id: 'N2', label: 'N2 (Intermediário)' },
-                  { id: 'N3', label: 'N3 (Superior / Pulmão)' },
-                  { id: 'N4', label: 'N4 (Aéreo)' },
-                ].map((preset) => {
-                  const currentArr = shelfModal.data.levels.split(',').map((x) => x.trim()).filter(Boolean);
-                  const isChecked = currentArr.includes(preset.id);
-
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        let nextArr: string[];
-                        if (isChecked) {
-                          nextArr = currentArr.filter((x) => x !== preset.id);
-                        } else {
-                          nextArr = [...currentArr, preset.id].sort();
-                        }
-                        setShelfModal({
-                          ...shelfModal,
-                          data: { ...shelfModal.data, levels: nextArr.join(', ') },
-                        });
-                      }}
-                      style={{
-                        padding: '7px 14px',
-                        borderRadius: 'var(--radius-pill)',
-                        border: isChecked ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
-                        background: isChecked ? 'var(--helen-black)' : 'var(--bg-surface)',
-                        color: isChecked ? '#FFFFFF' : 'var(--text-secondary)',
-                        fontSize: '12px',
-                        fontWeight: isChecked ? 700 : 500,
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                      }}
-                    >
-                      {isChecked && <Check size={13} />}
-                      <span>{preset.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Rodapé com Botões no Padrão HelenBox */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px', paddingTop: '16px', borderTop: '1px solid var(--border-light)' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setShelfModal(null)}
-                style={{ height: '38px', padding: '0 18px', borderRadius: 'var(--radius-pill)', fontSize: '12.5px' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                style={{
-                  height: '38px',
-                  padding: '0 20px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '12.5px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'var(--helen-black)',
-                }}
-              >
-                <Check size={14} />
-                <span>{shelfModal.mode === 'create' ? 'Cadastrar Armário' : 'Salvar Alterações'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL 4: CONFIRMAÇÃO DE EXCLUSÃO (GALPÃO, RUA OU ARMÁRIO)                */}
-      {/* ========================================================================= */}
-      {deleteConfirmModal && (
-        <div
-          className="modal-overlay"
-          onClick={() => setDeleteConfirmModal(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 130,
-            padding: '16px',
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: '440px',
-              padding: '28px',
-              borderRadius: '20px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-light)',
-              boxShadow: '0 25px 60px -10px rgba(0, 0, 0, 0.3)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '16px',
-              textAlign: 'left',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            {activeAisles.length === 0 ? (
               <div
+                className="card"
                 style={{
-                  width: '40px',
-                  height: '40px',
-                  borderRadius: '12px',
-                  background: 'var(--color-danger-bg)',
-                  color: 'var(--color-danger)',
+                  padding: '28px 18px',
+                  borderRadius: '14px',
+                  textAlign: 'center',
                   display: 'flex',
+                  flexDirection: 'column',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
+                  gap: '10px',
                 }}
               >
-                <AlertTriangle size={20} />
+                <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+                  Nenhuma rua cadastrada neste piso.
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={openCreateAisle}
+                  style={{ minHeight: '38px', borderRadius: '10px', fontSize: '12.5px' }}
+                >
+                  <Plus size={14} />
+                  <span>Cadastrar Rua</span>
+                </button>
               </div>
-              <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                {deleteConfirmModal.title}
+            ) : (
+              activeAisles.map((aisle) => {
+                const isSelected = !isMobile && activeAisle?.code === aisle.code;
+                const stats = aisleStats.get(aisle.code) || { skuCount: 0, totalPieces: 0 };
+
+                return (
+                  <button
+                    key={aisle.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAisleCode(aisle.code);
+                      if (isMobile) {
+                        setMobileViewingAisle(true);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: isMobile ? '13px 14px' : '14px 16px',
+                      borderRadius: '14px',
+                      border: isSelected ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                      background: isSelected ? 'var(--bg-surface-hover)' : 'var(--bg-card)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'border-color var(--transition-fast), background var(--transition-fast)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '10px',
+                          background: isSelected ? 'var(--helen-black)' : 'var(--bg-surface-hover)',
+                          border: isSelected ? '1px solid var(--helen-black)' : '1px solid var(--border-light)',
+                          color: isSelected ? '#FFFFFF' : 'var(--text-primary)',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {aisle.code}
+                      </div>
+
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: 'var(--text-primary)',
+                            lineHeight: 1.25,
+                          }}
+                        >
+                          {aisle.name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--text-secondary)',
+                            marginTop: '2px',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {aisle.description || `${currentWarehouse.code} · ${activeFloor.name}`}
+                        </div>
+                        {isMobile && (
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {stats.skuCount.toLocaleString('pt-BR')} SKUs · {stats.totalPieces.toLocaleString('pt-BR')} pç
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {isMobile ? (
+                      <ChevronRight size={17} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {stats.skuCount.toLocaleString('pt-BR')} SKUs
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '1px' }}>
+                          {stats.totalPieces.toLocaleString('pt-BR')} pç
+                        </div>
+                      </div>
+                    )}
+                  </button>
+                );
+              })
+            )}
+
+            {/* Ações rápidas no Mobile abaixo da lista de ruas */}
+            {isMobile && (
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={openCreateAisle}
+                  style={{ flex: 1, minHeight: '44px', borderRadius: '12px', fontSize: '13px', justifyContent: 'center' }}
+                >
+                  <Plus size={15} />
+                  <span>Nova Rua</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onNavigate('relocate')}
+                  style={{ flex: 1, minHeight: '44px', borderRadius: '12px', fontSize: '13px', justifyContent: 'center' }}
+                >
+                  <ArrowRightLeft size={15} />
+                  <span>Realocar</span>
+                </button>
               </div>
-            </div>
-
-            <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              {deleteConfirmModal.message}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', paddingTop: '14px', borderTop: '1px solid var(--border-light)' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setDeleteConfirmModal(null)}
-                style={{ height: '38px', padding: '0 18px', borderRadius: 'var(--radius-pill)', fontSize: '12.5px' }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleExecuteDelete}
-                style={{
-                  height: '38px',
-                  padding: '0 20px',
-                  borderRadius: 'var(--radius-pill)',
-                  fontSize: '12.5px',
-                  background: 'var(--color-danger)',
-                  borderColor: 'var(--color-danger)',
-                }}
-              >
-                Confirmar Exclusão
-              </button>
-            </div>
+            )}
           </div>
+
+          {/* COLUNA DIREITA (Desktop/Tablet): PRODUTOS DA RUA SELECIONADA */}
+          {!isMobile && renderAisleDetailPanel()}
         </div>
       )}
+
+      {/* MODAL: NOVO / EDITAR GALPÃO */}
+      {whModal &&
+        createPortal(
+          <div
+            className="modal-overlay"
+            onClick={() => setWhModal(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '16px',
+            }}
+          >
+            <form
+              className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveWarehouse}
+              style={{
+                width: '100%',
+                maxWidth: isMobile ? '100%' : '420px',
+                borderRadius: isMobile ? '20px 20px 0 0' : '16px',
+                padding: isMobile ? '16px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                  {whModal.mode === 'create' ? 'Novo Galpão' : 'Editar Galpão'}
+                </h3>
+                <button type="button" className="hb-icon-btn" onClick={() => setWhModal(null)} style={{ width: '32px', height: '32px' }}>
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                  Nome do Galpão
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={whModal.name}
+                  onChange={(e) => setWhModal({ ...whModal, name: e.target.value })}
+                  placeholder="Ex: Galpão 1 · Matriz"
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-input)',
+                    color: 'var(--text-primary)',
+                    fontSize: isMobile ? '16px' : '13px',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Sigla
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={whModal.code}
+                    onChange={(e) => setWhModal({ ...whModal, code: e.target.value.toUpperCase() })}
+                    placeholder="DEP4"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      fontWeight: 600,
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Endereço (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={whModal.address}
+                    onChange={(e) => setWhModal({ ...whModal, address: e.target.value })}
+                    placeholder="Rua / Cidade"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setWhModal(null)} style={{ flex: 1, minHeight: '42px', borderRadius: '12px' }}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1.3, minHeight: '42px', borderRadius: '12px' }}>
+                  <Check size={15} />
+                  <span>Salvar</span>
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL: NOVO / EDITAR PISO (ANDAR) */}
+      {floorModal &&
+        createPortal(
+          <div
+            className="modal-overlay"
+            onClick={() => setFloorModal(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '16px',
+            }}
+          >
+            <form
+              className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveFloor}
+              style={{
+                width: '100%',
+                maxWidth: isMobile ? '100%' : '400px',
+                borderRadius: isMobile ? '20px 20px 0 0' : '16px',
+                padding: isMobile ? '16px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                  {floorModal.mode === 'create' ? 'Novo Piso / Andar' : 'Editar Piso'}
+                </h3>
+                <button type="button" className="hb-icon-btn" onClick={() => setFloorModal(null)} style={{ width: '32px', height: '32px' }}>
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Código
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={floorModal.code}
+                    onChange={(e) => setFloorModal({ ...floorModal, code: e.target.value.toUpperCase() })}
+                    placeholder="P4"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      fontWeight: 600,
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Nome do Piso
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={floorModal.name}
+                    onChange={(e) => setFloorModal({ ...floorModal, name: e.target.value })}
+                    placeholder="Ex: Piso 4"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setFloorModal(null)} style={{ flex: 1, minHeight: '42px', borderRadius: '12px' }}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1.3, minHeight: '42px', borderRadius: '12px' }}>
+                  <Check size={15} />
+                  <span>Salvar</span>
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL: NOVA / EDITAR RUA */}
+      {aisleModal &&
+        createPortal(
+          <div
+            className="modal-overlay"
+            onClick={() => setAisleModal(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '16px',
+            }}
+          >
+            <form
+              className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveAisle}
+              style={{
+                width: '100%',
+                maxWidth: isMobile ? '100%' : '420px',
+                borderRadius: isMobile ? '20px 20px 0 0' : '16px',
+                padding: isMobile ? '16px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div>
+                  <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                    {aisleModal.mode === 'create' ? 'Nova Rua' : 'Editar Rua'}
+                  </h3>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {currentWarehouse.code} · {activeFloor.name}
+                  </div>
+                </div>
+                <button type="button" className="hb-icon-btn" onClick={() => setAisleModal(null)} style={{ width: '32px', height: '32px' }}>
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Letra
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={4}
+                    value={aisleModal.code}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setAisleModal({
+                        ...aisleModal,
+                        code: val,
+                        name: aisleModal.mode === 'create' ? `Rua ${val}` : aisleModal.name,
+                      });
+                    }}
+                    placeholder="F"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      fontWeight: 700,
+                      textAlign: 'center',
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Nome da Rua
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={aisleModal.name}
+                    onChange={(e) => setAisleModal({ ...aisleModal, name: e.target.value })}
+                    placeholder="Ex: Rua F"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                  Setor / Categoria (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={aisleModal.description}
+                  onChange={(e) => setAisleModal({ ...aisleModal, description: e.target.value })}
+                  placeholder="Ex: Esmaltes em Gel"
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-input)',
+                    color: 'var(--text-primary)',
+                    fontSize: isMobile ? '16px' : '13px',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setAisleModal(null)} style={{ flex: 1, minHeight: '42px', borderRadius: '12px' }}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1.3, minHeight: '42px', borderRadius: '12px' }}>
+                  <Check size={15} />
+                  <span>Salvar</span>
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL: CONFIRMAR EXCLUSÃO */}
+      {deleteTarget &&
+        createPortal(
+          <div
+            className="modal-overlay"
+            onClick={() => setDeleteTarget(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: isMobile ? 'flex-end' : 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: isMobile ? '0' : '16px',
+            }}
+          >
+            <div
+              className={isMobile ? 'card hb-mobile-sheet' : 'card'}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: isMobile ? '100%' : '390px',
+                borderRadius: isMobile ? '20px 20px 0 0' : '16px',
+                padding: isMobile ? '16px 18px calc(24px + env(safe-area-inset-bottom, 0px))' : '22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+              }}
+            >
+              <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {deleteTarget.title}
+              </div>
+              <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                {deleteTarget.subtitle}
+              </div>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)} style={{ flex: 1, minHeight: '42px', borderRadius: '12px' }}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleConfirmDelete}
+                  style={{ flex: 1.2, minHeight: '42px', borderRadius: '12px' }}
+                >
+                  Excluir
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

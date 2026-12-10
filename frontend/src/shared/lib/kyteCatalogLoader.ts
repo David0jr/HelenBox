@@ -46,24 +46,27 @@ const resolveKyteImage = (raw?: string): string | undefined => {
 const assignWarehouseZone = (
   category: string,
   index: number
-): { warehouse_code: string; aisle: string; shelf: string; level: string; summary: string } => {
+): { warehouse_code: string; floor: string; aisle: string; shelf: string; level: string; summary: string } => {
   const low = category.toLowerCase();
   const shelfNum = String((index % 12) + 1).padStart(2, '0');
   const level = `N${(index % 3) + 1}`;
 
   if (low.includes('cílio') || low.includes('cilio') || low.includes('nagaraku') || low.includes('decemars') || low.includes('fadvan') || low.includes('lash')) {
-    return { warehouse_code: 'DEP1', aisle: 'A', shelf: shelfNum, level, summary: `Galpão 1 • Rua A-${shelfNum}` };
+    return { warehouse_code: 'DEP1', floor: 'P2', aisle: 'A', shelf: shelfNum, level, summary: 'DEP1 · P2 · Rua A' };
   }
   if (low.includes('esmalte')) {
-    return { warehouse_code: 'DEP1', aisle: 'B', shelf: shelfNum, level, summary: `Galpão 1 • Rua B-${shelfNum}` };
+    return { warehouse_code: 'DEP1', floor: 'P1', aisle: 'B', shelf: shelfNum, level, summary: 'DEP1 · P1 · Rua B' };
   }
   if (low.includes('gel') || low.includes('prep') || low.includes('monomer') || low.includes('acrílico') || low.includes('acrilico') || low.includes('polygel') || low.includes('removedor')) {
-    return { warehouse_code: 'DEP1', aisle: 'C', shelf: shelfNum, level, summary: `Galpão 1 • Rua C-${shelfNum}` };
+    return { warehouse_code: 'DEP1', floor: 'P1', aisle: 'C', shelf: shelfNum, level, summary: 'DEP1 · P1 · Rua C' };
   }
   if (low.includes('broca') || low.includes('aparelho') || low.includes('motor') || low.includes('cabine') || low.includes('sugador') || low.includes('luminária') || low.includes('luminaria') || low.includes('derm')) {
-    return { warehouse_code: 'DEP2', aisle: 'D', shelf: shelfNum, level, summary: `Galpão 2 • Rua D-${shelfNum}` };
+    return { warehouse_code: 'DEP2', floor: 'P1', aisle: 'B', shelf: shelfNum, level, summary: 'DEP2 · P1 · Rua B' };
   }
-  return { warehouse_code: 'DEP1', aisle: 'E', shelf: shelfNum, level, summary: `Galpão 1 • Rua E-${shelfNum}` };
+  if (low.includes('pincel') || low.includes('pincéis') || low.includes('lixa')) {
+    return { warehouse_code: 'DEP1', floor: 'P1', aisle: 'D', shelf: shelfNum, level, summary: 'DEP1 · P1 · Rua D' };
+  }
+  return { warehouse_code: 'DEP1', floor: 'P1', aisle: index % 2 === 0 ? 'A' : 'E', shelf: shelfNum, level, summary: `DEP1 · P1 · Rua ${index % 2 === 0 ? 'A' : 'E'}` };
 };
 
 const inferPackInfo = (desc?: string): { uomType: UomType; multiplier: number; label: string } | null => {
@@ -218,6 +221,7 @@ const hydrateKyteProduct = (
             boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (v.boxQty || item.boxQty || pack?.multiplier || 12))),
             units_per_box: v.boxQty || item.boxQty || pack?.multiplier || 12,
             is_mixed_box: false,
+            floor: zone.floor,
             aisle: zone.aisle,
             shelf: zone.shelf,
             level: zone.level,
@@ -248,6 +252,7 @@ const hydrateKyteProduct = (
               boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (item.boxQty || pack?.multiplier || 12))),
               units_per_box: item.boxQty || pack?.multiplier || 12,
               is_mixed_box: false,
+              floor: zone.floor,
               aisle: zone.aisle,
               shelf: zone.shelf,
               level: zone.level,
@@ -399,6 +404,7 @@ const hydrateKyteFamilyGroup = (
           boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (v.boxQty || item.boxQty || pack?.multiplier || 12))),
           units_per_box: v.boxQty || item.boxQty || pack?.multiplier || 12,
           is_mixed_box: false,
+          floor: zone.floor,
           aisle: zone.aisle,
           shelf: zone.shelf,
           level: zone.level,
@@ -430,6 +436,7 @@ const hydrateKyteFamilyGroup = (
         boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (item.boxQty || pack?.multiplier || 12))),
         units_per_box: item.boxQty || pack?.multiplier || 12,
         is_mixed_box: false,
+        floor: zone.floor,
         aisle: zone.aisle,
         shelf: zone.shelf,
         level: zone.level,

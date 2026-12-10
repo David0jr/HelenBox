@@ -357,7 +357,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               >
                 <MapPin size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span style={{ wordBreak: 'break-word' }}>
-                  {v.warehouse_code || 'DEP1'} • Rua {v.aisle || 'A'}-{v.shelf || '01'} ({v.level || 'N1'})
+                  {v.warehouse_code || 'DEP1'} · {v.floor || 'P1'} · Rua {v.aisle || 'A'}
                 </span>
               </div>
             </div>

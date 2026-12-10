@@ -41,7 +41,7 @@ function inferCategoryFromProductName(namePt: string): string {
 export const NewProductPage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile } = useViewport();
-  const { addProduct, pendingInvoiceItems, setPendingInvoiceItems } = useApp();
+  const { addProduct, pendingInvoiceItems, setPendingInvoiceItems, warehouses, storageFloors } = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedQueueIdx, setSelectedQueueIdx] = useState(0);
@@ -83,11 +83,10 @@ export const NewProductPage: React.FC = () => {
   const [chineseSku, setChineseSku] = useState('');
   const [newSku, setNewSku] = useState('');
 
-  // 5. Local onde vai ficar
+  // 5. Local onde vai ficar (Galpão → Piso → Rua)
   const [warehouse, setWarehouse] = useState('DEP1');
+  const [floor, setFloor] = useState('P1');
   const [aisle, setAisle] = useState('A');
-  const [shelf, setShelf] = useState('01');
-  const [level, setLevel] = useState('N1');
 
   // UI state
   const [successMsg, setSuccessMsg] = useState('');
@@ -275,9 +274,8 @@ export const NewProductPage: React.FC = () => {
         box_numbers: boxNumbers.trim() || undefined,
         stock_units: totalUnits,
         warehouse_code: warehouse,
+        floor,
         aisle,
-        shelf,
-        level,
         image_url: imagePreview || '/products/CMJD-001PK.jpg',
         uoms,
       },
@@ -294,7 +292,7 @@ export const NewProductPage: React.FC = () => {
       image_url: imagePreview || '/products/CMJD-001PK.jpg',
       variants_count: 1,
       total_stock_units: totalUnits,
-      location_summary: `${warehouse === 'DEP1' ? 'Galpão 1' : 'Galpão 2'} • Rua ${aisle}-${shelf}`,
+      location_summary: `${warehouse} · ${floor} · Rua ${aisle}`,
       created_at: new Date().toLocaleDateString('pt-BR'),
       variants,
     };
@@ -381,7 +379,7 @@ export const NewProductPage: React.FC = () => {
         image_url: item.image_url || `/products/${finalSku.replace(/\s+/g, '_')}.jpg`,
         variants_count: 1,
         total_stock_units: totalUnits,
-        location_summary: `${warehouse === 'DEP1' ? 'Galpão 1' : 'Galpão 2'} • Rua ${aisle}-${shelf}`,
+        location_summary: `${warehouse} · ${floor} · Rua ${aisle}`,
         created_at: new Date().toLocaleDateString('pt-BR'),
         variants: [
           {
@@ -399,9 +397,8 @@ export const NewProductPage: React.FC = () => {
             box_numbers: item.box_numbers,
             stock_units: totalUnits,
             warehouse_code: warehouse,
+            floor,
             aisle,
-            shelf,
-            level,
             image_url: item.image_url || `/products/${finalSku.replace(/\s+/g, '_')}.jpg`,
             uoms,
           },
@@ -1257,17 +1254,14 @@ export const NewProductPage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '14px', textAlign: 'left' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '14px', textAlign: 'left' }}>
             <div style={{ textAlign: 'left' }}>
               <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
                 Galpão:
               </label>
-              <input
-                type="text"
-                list="warehouse-suggestions"
-                placeholder="DEP1"
+              <select
                 value={warehouse}
-                onChange={(e) => setWarehouse(e.target.value.toUpperCase())}
+                onChange={(e) => setWarehouse(e.target.value)}
                 style={{
                   width: '100%',
                   padding: '10px 14px',
@@ -1275,15 +1269,45 @@ export const NewProductPage: React.FC = () => {
                   border: '1px solid var(--border-hover)',
                   background: 'var(--bg-input)',
                   color: 'var(--text-primary)',
-                  fontSize: '13px',
+                  fontSize: isMobile ? '16px' : '13px',
                   fontWeight: 700,
-                  textAlign: 'left',
                 }}
-              />
-              <datalist id="warehouse-suggestions">
-                <option value="DEP1" />
-                <option value="DEP2" />
-              </datalist>
+              >
+                {warehouses.map((wh) => (
+                  <option key={wh.id} value={wh.code}>
+                    {wh.name} ({wh.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ textAlign: 'left' }}>
+              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Piso / Andar:
+              </label>
+              <select
+                value={floor}
+                onChange={(e) => setFloor(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-hover)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-primary)',
+                  fontSize: isMobile ? '16px' : '13px',
+                  fontWeight: 700,
+                }}
+              >
+                {(storageFloors.filter((f) => f.warehouse_code === warehouse).length > 0
+                  ? storageFloors.filter((f) => f.warehouse_code === warehouse)
+                  : [{ id: 'p1', code: 'P1', name: 'Piso 1' }]
+                ).map((fl) => (
+                  <option key={fl.id} value={fl.code}>
+                    {fl.name} ({fl.code})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div style={{ textAlign: 'left' }}>
@@ -1292,7 +1316,7 @@ export const NewProductPage: React.FC = () => {
               </label>
               <input
                 type="text"
-                placeholder="Ex: A, B, R01..."
+                placeholder="Ex: A, B, C..."
                 value={aisle}
                 onChange={(e) => setAisle(e.target.value.toUpperCase())}
                 style={{
@@ -1302,53 +1326,7 @@ export const NewProductPage: React.FC = () => {
                   border: '1px solid var(--border-hover)',
                   background: 'var(--bg-input)',
                   color: 'var(--text-primary)',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  textAlign: 'left',
-                }}
-              />
-            </div>
-
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Prateleira:
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: 01, 02..."
-                value={shelf}
-                onChange={(e) => setShelf(e.target.value.toUpperCase())}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  textAlign: 'left',
-                }}
-              />
-            </div>
-
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Nível:
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: N1, N2..."
-                value={level}
-                onChange={(e) => setLevel(e.target.value.toUpperCase())}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13px',
+                  fontSize: isMobile ? '16px' : '13px',
                   fontWeight: 700,
                   textAlign: 'left',
                 }}

@@ -43,8 +43,8 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
 
   const products = propProducts || appContext.products;
   const warehouses = propWarehouses || appContext.warehouses;
+  const storageFloors = appContext.storageFloors;
   const storageAisles = appContext.storageAisles;
-  const storageShelves = appContext.storageShelves;
 
   const onNavigate = (tab: NavTab) => {
     if (propOnNavigate) {
@@ -115,10 +115,28 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     currentSelection?.variant.warehouse_code || warehouses[0]?.code || 'DEP1'
   );
 
-  // Ruas disponíveis no galpão selecionado
+  // Pisos disponíveis no galpão selecionado
+  const availableFloors = useMemo(() => {
+    const list = storageFloors.filter((f) => f.warehouse_code === destWarehouseCode);
+    return list.length > 0
+      ? list
+      : [{ id: 'fallback-p1', warehouse_code: destWarehouseCode, code: 'P1', name: 'Piso 1' }];
+  }, [storageFloors, destWarehouseCode]);
+
+  const [destFloorCode, setDestFloorCode] = useState<string>(
+    currentSelection?.variant.floor || availableFloors[0]?.code || 'P1'
+  );
+
+  const activeFloor = useMemo(() => {
+    return availableFloors.find((f) => f.code === destFloorCode) || availableFloors[0];
+  }, [availableFloors, destFloorCode]);
+
+  // Ruas disponíveis no piso selecionado
   const availableAisles = useMemo(() => {
-    return storageAisles.filter((a) => a.warehouse_code === destWarehouseCode);
-  }, [storageAisles, destWarehouseCode]);
+    return storageAisles.filter(
+      (a) => a.warehouse_code === destWarehouseCode && (a.floor_code || 'P1') === activeFloor.code
+    );
+  }, [storageAisles, destWarehouseCode, activeFloor.code]);
 
   const [destAisleCode, setDestAisleCode] = useState<string>(() => availableAisles[0]?.code || 'A');
 
@@ -126,31 +144,6 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     const match = availableAisles.find((a) => a.code === destAisleCode);
     return match || availableAisles[0] || null;
   }, [availableAisles, destAisleCode]);
-
-  // Armários disponíveis na rua selecionada
-  const availableShelves = useMemo(() => {
-    if (!activeAisle) return [];
-    return storageShelves.filter(
-      (s) => s.warehouse_code === destWarehouseCode && s.aisle_code === activeAisle.code
-    );
-  }, [storageShelves, destWarehouseCode, activeAisle]);
-
-  const [destShelfCode, setDestShelfCode] = useState<string>(() => availableShelves[0]?.code || '01');
-
-  const activeShelf = useMemo(() => {
-    const match = availableShelves.find((s) => s.code === destShelfCode);
-    return match || availableShelves[0] || null;
-  }, [availableShelves, destShelfCode]);
-
-  // Níveis disponíveis do armário selecionado
-  const availableLevels = useMemo(() => {
-    if (activeShelf?.levels && activeShelf.levels.length > 0) {
-      return activeShelf.levels;
-    }
-    return ['N1', 'N2', 'N3'];
-  }, [activeShelf]);
-
-  const [destLevel, setDestLevel] = useState<string>(() => availableLevels[0] || 'N1');
 
   // Quantidade a mover (padrão todo o saldo ou 1)
   const [qty, setQty] = useState<number>(currentSelection?.variant.stock_units || 10);
@@ -162,12 +155,12 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
   // Modal de Zoom da Imagem do produto
   const [previewImage, setPreviewImage] = useState<{ url: string; name: string; sku: string } | null>(null);
 
-  // Endereçamento formatado de origem e destino
+  // Endereçamento formatado de origem e destino (Galpão · Piso · Rua)
   const currentOriginLocation = currentSelection
-    ? `${currentSelection.variant.warehouse_code || 'DEP1'} • Rua ${currentSelection.variant.aisle || 'A'} • Armário P-${currentSelection.variant.shelf || '01'} (${currentSelection.variant.level || 'N1'})`
+    ? `${currentSelection.variant.warehouse_code || 'DEP1'} · ${currentSelection.variant.floor || 'P1'} · Rua ${currentSelection.variant.aisle || 'A'}`
     : 'Localização Desconhecida';
 
-  const destinationLocation = `${destWarehouseCode} • Rua ${activeAisle?.code || destAisleCode} • Armário P-${activeShelf?.code || destShelfCode} (${destLevel})`;
+  const destinationLocation = `${destWarehouseCode} · ${activeFloor.code} · Rua ${activeAisle?.code || destAisleCode}`;
 
   // Imagem do produto atual
   const currentImageUrl = currentSelection?.variant.image_url || currentSelection?.product.image_url;
@@ -178,13 +171,11 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
     if (!currentSelection) return;
 
     const targetAisle = activeAisle?.code || destAisleCode || 'A';
-    const targetShelf = activeShelf?.code || destShelfCode || '01';
 
     appContext.relocateProductVariant(currentSelection.variant.id, {
       warehouse_code: destWarehouseCode,
+      floor: activeFloor.code,
       aisle: targetAisle,
-      shelf: targetShelf,
-      level: destLevel,
     });
 
     playSuccessSound();
@@ -578,14 +569,13 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       type="button"
                       onClick={() => {
                         setDestWarehouseCode(wh.code);
-                        const nextAisles = storageAisles.filter((a) => a.warehouse_code === wh.code);
-                        if (nextAisles[0]) {
-                          setDestAisleCode(nextAisles[0].code);
-                          const nextShelves = storageShelves.filter(
-                            (s) => s.warehouse_code === wh.code && s.aisle_code === nextAisles[0].code
-                          );
-                          if (nextShelves[0]) setDestShelfCode(nextShelves[0].code);
-                        }
+                        const nextFloors = storageFloors.filter((f) => f.warehouse_code === wh.code);
+                        const nextFl = nextFloors[0]?.code || 'P1';
+                        setDestFloorCode(nextFl);
+                        const nextAisles = storageAisles.filter(
+                          (a) => a.warehouse_code === wh.code && (a.floor_code || 'P1') === nextFl
+                        );
+                        if (nextAisles[0]) setDestAisleCode(nextAisles[0].code);
                       }}
                       style={{
                         display: 'flex',
@@ -609,23 +599,23 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                 })}
               </div>
 
-              {/* Grid: Rua, Armário, Nível */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px' }}>
-                {/* Rua */}
+              {/* Grid: Piso / Andar + Rua */}
+              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+                {/* Piso / Andar */}
                 <div>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                    Rua / Corredor
+                    Piso / Andar
                   </label>
                   <div style={{ position: 'relative' }}>
                     <select
-                      value={activeAisle?.code || destAisleCode}
+                      value={activeFloor.code}
                       onChange={(e) => {
-                        const code = e.target.value;
-                        setDestAisleCode(code);
-                        const nextShelves = storageShelves.filter(
-                          (s) => s.warehouse_code === destWarehouseCode && s.aisle_code === code
+                        const flCode = e.target.value;
+                        setDestFloorCode(flCode);
+                        const nextAisles = storageAisles.filter(
+                          (a) => a.warehouse_code === destWarehouseCode && (a.floor_code || 'P1') === flCode
                         );
-                        if (nextShelves[0]) setDestShelfCode(nextShelves[0].code);
+                        if (nextAisles[0]) setDestAisleCode(nextAisles[0].code);
                       }}
                       style={{
                         width: '100%',
@@ -636,7 +626,46 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                         background: 'var(--bg-input)',
                         color: 'var(--text-primary)',
                         fontWeight: 500,
-                        fontSize: '13px',
+                        fontSize: isMobile ? '16px' : '13px',
+                        outline: 'none',
+                        appearance: 'none',
+                        WebkitAppearance: 'none',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {availableFloors.map((f) => (
+                        <option key={f.id} value={f.code}>
+                          {f.name} ({f.code})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={14}
+                      color="var(--text-muted)"
+                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Rua */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
+                    Rua
+                  </label>
+                  <div style={{ position: 'relative' }}>
+                    <select
+                      value={activeAisle?.code || destAisleCode}
+                      onChange={(e) => setDestAisleCode(e.target.value)}
+                      style={{
+                        width: '100%',
+                        height: '42px',
+                        padding: '0 30px 0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-light)',
+                        background: 'var(--bg-input)',
+                        color: 'var(--text-primary)',
+                        fontWeight: 500,
+                        fontSize: isMobile ? '16px' : '13px',
                         outline: 'none',
                         appearance: 'none',
                         WebkitAppearance: 'none',
@@ -648,92 +677,10 @@ export const RelocatePage: React.FC<RelocatePageProps> = ({
                       ) : (
                         availableAisles.map((a) => (
                           <option key={a.id} value={a.code}>
-                            {a.name || `Rua ${a.code}`}
+                            {a.name || `Rua ${a.code}`}{a.description ? ` · ${a.description}` : ''}
                           </option>
                         ))
                       )}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      color="var(--text-muted)"
-                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-                    />
-                  </div>
-                </div>
-
-                {/* Armário */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                    Armário / Prateleira
-                  </label>
-                  <div style={{ position: 'relative' }}>
-                    <select
-                      value={activeShelf?.code || destShelfCode}
-                      onChange={(e) => setDestShelfCode(e.target.value)}
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        padding: '0 30px 0 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--border-light)',
-                        background: 'var(--bg-input)',
-                        color: 'var(--text-primary)',
-                        fontWeight: 500,
-                        fontSize: '13px',
-                        outline: 'none',
-                        appearance: 'none',
-                        WebkitAppearance: 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {availableShelves.length === 0 ? (
-                        <option value="01">Armário 01 (P-01)</option>
-                      ) : (
-                        availableShelves.map((s) => (
-                          <option key={s.id} value={s.code}>
-                            {s.name || `Armário ${s.code}`} (P-{s.code})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      color="var(--text-muted)"
-                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-                    />
-                  </div>
-                </div>
-
-                {/* Nível */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                    Nível / Andar
-                  </label>
-                  <div style={{ position: 'relative' }}>
-                    <select
-                      value={destLevel}
-                      onChange={(e) => setDestLevel(e.target.value)}
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        padding: '0 30px 0 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--border-light)',
-                        background: 'var(--bg-input)',
-                        color: 'var(--text-primary)',
-                        fontWeight: 500,
-                        fontSize: '13px',
-                        outline: 'none',
-                        appearance: 'none',
-                        WebkitAppearance: 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {availableLevels.map((lvl) => (
-                        <option key={lvl} value={lvl}>
-                          {lvl}
-                        </option>
-                      ))}
                     </select>
                     <ChevronDown
                       size={14}
