@@ -164,15 +164,44 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
   // Check if an order is locked for the current logged-in operator
   const isOrderLockedForUser = (ord: Order): boolean => {
-    if (isAdmin) return false; // Admin is never blocked
+    if (isAdmin) return false; // Admin is never blocked from viewing/managing
     if (!ord.assigned_to_id) return false;
     return ord.assigned_to_id !== currentUser?.id;
   };
 
-  // Step 1: Operator clicks "Separar Pedido" -> claims order & moves to PICKING ("Em Separação")
+  // Current user's single active order locked in PICKING ("1 pedido por vez")
+  const currentUserId = currentUser?.id || 'user-admin';
+  const userActivePickingOrder = useMemo(() => {
+    if (appContext.activePickingOrderId) {
+      const exact = orders.find(
+        (o) =>
+          o.id === appContext.activePickingOrderId &&
+          o.status === 'PICKING' &&
+          (!o.assigned_to_id || o.assigned_to_id === currentUserId)
+      );
+      if (exact) return exact;
+    }
+    return (
+      orders.find((o) => o.status === 'PICKING' && o.assigned_to_id === currentUserId) || null
+    );
+  }, [orders, appContext.activePickingOrderId, currentUserId]);
+
+  const [singleOrderNotice, setSingleOrderNotice] = useState<string | null>(null);
+
+  // Step 1: Operator clicks "Separar Pedido" -> locks order to current user, saves & redirects straight to Bipagem
   const handleClaimAndStartPicking = (ord: Order) => {
     if (!appContext.setOrders) return;
-    const userId = currentUser?.id || 'user-admin';
+
+    // Enforce strict "1 pedido por vez" rule
+    if (userActivePickingOrder && userActivePickingOrder.id !== ord.id) {
+      setSingleOrderNotice(
+        `Você já está separando ${userActivePickingOrder.order_number}. Finalize ou cancele na Bipagem antes de iniciar outro pedido.`
+      );
+      setTimeout(() => setSingleOrderNotice(null), 5000);
+      return;
+    }
+
+    const userId = currentUserId;
     const userName = currentUser?.name || 'Operador';
 
     appContext.setOrders((prev) =>
@@ -188,6 +217,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       )
     );
 
+    if (appContext.setActivePickingOrderId) {
+      appContext.setActivePickingOrderId(ord.id);
+    }
+
     if (appContext.setLogs) {
       appContext.setLogs((prev) => [
         {
@@ -201,11 +234,27 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         ...prev,
       ]);
     }
+
+    setSingleOrderNotice(null);
+    setSelectedOrderModalId(null);
+
+    if (propOnNavigateToPicking) {
+      propOnNavigateToPicking(ord.id);
+    } else {
+      navigate(`/bipagem-picking?orderId=${ord.id}`);
+    }
   };
 
   // Step 2: Operator clicks "Bipar Pedido" -> goes to Picking Terminal with this order selected
   const handleOpenPickingTerminal = (ord: Order) => {
     if (isOrderLockedForUser(ord)) return;
+    if (userActivePickingOrder && userActivePickingOrder.id !== ord.id) {
+      setSingleOrderNotice(
+        `Você já está separando ${userActivePickingOrder.order_number}. Finalize ou cancele antes de abrir outro.`
+      );
+      setTimeout(() => setSingleOrderNotice(null), 5000);
+      return;
+    }
     setSelectedOrderModalId(null);
     if (appContext.setActivePickingOrderId) {
       appContext.setActivePickingOrderId(ord.id);
@@ -222,7 +271,15 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     const targetOrder = orders.find((o) => o.id === orderId);
     if (!targetOrder || isOrderLockedForUser(targetOrder)) return;
 
-    const userId = currentUser?.id || 'user-admin';
+    if (newStatus === 'PICKING' && userActivePickingOrder && userActivePickingOrder.id !== orderId) {
+      setSingleOrderNotice(
+        `Você já está separando ${userActivePickingOrder.order_number}. Finalize ou cancele antes de iniciar outro.`
+      );
+      setTimeout(() => setSingleOrderNotice(null), 5000);
+      return;
+    }
+
+    const userId = currentUserId;
     const userName = currentUser?.name || 'Operador';
 
     appContext.setOrders((prev) =>
@@ -234,15 +291,28 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             : newStatus === 'PENDING'
             ? 0
             : o.scanned_items;
+        const updatedItems =
+          newStatus === 'PENDING'
+            ? o.items.map((it) => ({ ...it, quantity_scanned: 0, status: 'PENDING' as const }))
+            : o.items;
         return {
           ...o,
           status: newStatus,
           scanned_items: updatedScanned,
+          items: updatedItems,
           assigned_to_id: newStatus === 'PENDING' ? undefined : o.assigned_to_id || userId,
           assigned_to_name: newStatus === 'PENDING' ? undefined : o.assigned_to_name || userName,
         };
       })
     );
+
+    if (appContext.setActivePickingOrderId) {
+      if (newStatus === 'PICKING') {
+        appContext.setActivePickingOrderId(orderId);
+      } else if (appContext.activePickingOrderId === orderId) {
+        appContext.setActivePickingOrderId(null);
+      }
+    }
   };
 
   const shopeeCount = useMemo(() => orders.filter((o) => o.channel === 'SHOPEE').length, [orders]);
@@ -572,6 +642,96 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           )}
         </div>
       </div>
+
+      {/* Active Locked Order Banner (1 pedido por vez) */}
+      {userActivePickingOrder && (
+        <div
+          className="card"
+          style={{
+            padding: isMobile ? '12px 14px' : '12px 18px',
+            borderRadius: '14px',
+            border: '1px solid var(--border-hover)',
+            background: 'var(--bg-surface-hover)',
+            display: 'flex',
+            flexDirection: isMobile ? 'column' : 'row',
+            alignItems: isMobile ? 'stretch' : 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '9999px',
+                background: 'var(--helen-black)',
+                color: '#FFFFFF',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Barcode size={15} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Em separação: {userActivePickingOrder.order_number}
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {userActivePickingOrder.customer_name} · {userActivePickingOrder.scanned_items}/{userActivePickingOrder.total_items} conferidos
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => handleOpenPickingTerminal(userActivePickingOrder)}
+            style={{
+              minHeight: '38px',
+              padding: '0 16px',
+              borderRadius: '10px',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Barcode size={14} />
+            <span>Continuar Bipagem</span>
+          </button>
+        </div>
+      )}
+
+      {singleOrderNotice && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: '10px',
+            background: 'var(--bg-surface-hover)',
+            border: '1px solid var(--border-hover)',
+            color: 'var(--text-primary)',
+            fontSize: '12.5px',
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+          }}
+        >
+          <span>{singleOrderNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSingleOrderNotice(null)}
+            style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px' }}
+            aria-label="Fechar aviso"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Mobile Status Tabs (replaces 4-column horizontal Kanban on phones) */}
       {isMobile && (
@@ -1022,21 +1182,41 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                             ) : null}
 
                             {col.status === 'PENDING' ? (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() => handleClaimAndStartPicking(ord)}
-                                style={{
-                                  flex: 1,
-                                  justifyContent: 'center',
-                                  padding: '6px 10px',
-                                  fontSize: '11.5px',
-                                  borderRadius: 'var(--radius-pill)',
-                                }}
-                              >
-                                <PackageCheck size={13} />
-                                <span>Separar Pedido</span>
-                              </button>
+                              userActivePickingOrder ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  onClick={() => handleClaimAndStartPicking(ord)}
+                                  style={{
+                                    flex: 1,
+                                    justifyContent: 'center',
+                                    padding: '6px 10px',
+                                    fontSize: '11.5px',
+                                    borderRadius: 'var(--radius-pill)',
+                                    opacity: 0.65,
+                                  }}
+                                  title={`Finalize ou cancele ${userActivePickingOrder.order_number} antes de iniciar outro`}
+                                >
+                                  <Lock size={12} />
+                                  <span>Finalize o pedido atual</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => handleClaimAndStartPicking(ord)}
+                                  style={{
+                                    flex: 1,
+                                    justifyContent: 'center',
+                                    padding: '6px 10px',
+                                    fontSize: '11.5px',
+                                    borderRadius: 'var(--radius-pill)',
+                                  }}
+                                >
+                                  <PackageCheck size={13} />
+                                  <span>Separar Pedido</span>
+                                </button>
+                              )
                             ) : col.status === 'PICKING' ? (
                               <button
                                 type="button"
@@ -1647,25 +1827,43 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   <span>Em andamento por {formatShortUserName(selectedOrderModal.assigned_to_name)}</span>
                 </div>
               ) : selectedOrderModal.status === 'PENDING' ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    handleClaimAndStartPicking(selectedOrderModal);
-                    setSelectedOrderModalId(null);
-                  }}
-                  style={{
-                    flex: isMobile ? 1 : 'initial',
-                    height: isMobile ? '44px' : 'auto',
-                    justifyContent: 'center',
-                    borderRadius: 'var(--radius-pill)',
-                    padding: '8px 20px',
-                    fontSize: isMobile ? '13.5px' : '12.5px',
-                  }}
-                >
-                  <PackageCheck size={15} />
-                  <span>Separar Pedido</span>
-                </button>
+                userActivePickingOrder ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => handleOpenPickingTerminal(userActivePickingOrder)}
+                    style={{
+                      flex: isMobile ? 1 : 'initial',
+                      height: isMobile ? '44px' : 'auto',
+                      justifyContent: 'center',
+                      borderRadius: 'var(--radius-pill)',
+                      padding: '8px 20px',
+                      fontSize: isMobile ? '13.5px' : '12.5px',
+                    }}
+                  >
+                    <Barcode size={15} />
+                    <span>Continuar {userActivePickingOrder.order_number}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      handleClaimAndStartPicking(selectedOrderModal);
+                    }}
+                    style={{
+                      flex: isMobile ? 1 : 'initial',
+                      height: isMobile ? '44px' : 'auto',
+                      justifyContent: 'center',
+                      borderRadius: 'var(--radius-pill)',
+                      padding: '8px 20px',
+                      fontSize: isMobile ? '13.5px' : '12.5px',
+                    }}
+                  >
+                    <PackageCheck size={15} />
+                    <span>Separar Pedido</span>
+                  </button>
+                )
               ) : selectedOrderModal.status === 'PICKING' ? (
                 <button
                   type="button"

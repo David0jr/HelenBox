@@ -1169,8 +1169,52 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   };
 
-  const [orders, setOrders] = useState(INITIAL_ORDERS);
-  const [activePickingOrderId, setActivePickingOrderId] = useState<string | null>(null);
+  const ORDERS_STORAGE_KEY = 'helenbox_orders_v1';
+  const ACTIVE_PICKING_KEY = 'helenbox_active_picking_order_v1';
+
+  const [orders, setOrders] = useState<Order[]>(() => {
+    try {
+      const saved = localStorage.getItem(ORDERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_ORDERS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+    } catch {
+      // ignore
+    }
+  }, [orders]);
+
+  const [activePickingOrderId, setActivePickingOrderId] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem(ACTIVE_PICKING_KEY);
+      return saved || null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (activePickingOrderId) {
+        localStorage.setItem(ACTIVE_PICKING_KEY, activePickingOrderId);
+      } else {
+        localStorage.removeItem(ACTIVE_PICKING_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activePickingOrderId]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(INITIAL_TEAM_MEMBERS);
   const [logs, setLogs] = useState<ActionAuditLog[]>(INITIAL_LOGS);
 

@@ -132,6 +132,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isLookupCameraOpen, setIsLookupCameraOpen] = useState(false);
   const [lookupFeedback, setLookupFeedback] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   const handleOpenPickingCamera = () => {
     audioFeedback.unlock();
@@ -179,18 +180,43 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   };
 
   useEffect(() => {
+    const currentUserId = currentUser?.id || 'user-admin';
+    // Enforce strict "1 pedido por vez": if current user already has an active order locked in PICKING, always keep them on it
+    const ownLockedOrder =
+      (appContext.activePickingOrderId
+        ? orders.find(
+            (o) =>
+              o.id === appContext.activePickingOrderId &&
+              o.status === 'PICKING' &&
+              (!o.assigned_to_id || o.assigned_to_id === currentUserId)
+          )
+        : null) ||
+      orders.find((o) => o.status === 'PICKING' && o.assigned_to_id === currentUserId) ||
+      null;
+
+    if (ownLockedOrder) {
+      setSelectedOrderId(ownLockedOrder.id);
+      if (appContext.setActivePickingOrderId && appContext.activePickingOrderId !== ownLockedOrder.id) {
+        appContext.setActivePickingOrderId(ownLockedOrder.id);
+      }
+      return;
+    }
+
     if (queryOrderId) {
       const match = orders.find((o) => o.id === queryOrderId);
-      if (match && match.status === 'PICKING' && (match.assigned_to_id === currentUser?.id || isAdmin)) {
+      if (match && match.status === 'PICKING' && (match.assigned_to_id === currentUserId || isAdmin)) {
         setSelectedOrderId(match.id);
-      } else if (match && !isAdmin && match.assigned_to_id && match.assigned_to_id !== currentUser?.id) {
+        if (appContext.setActivePickingOrderId) {
+          appContext.setActivePickingOrderId(match.id);
+        }
+      } else if (match && !isAdmin && match.assigned_to_id && match.assigned_to_id !== currentUserId) {
         setSelectedOrderId(match.id);
       } else {
         setSelectedOrderId('');
       }
     } else if (appContext.activePickingOrderId) {
       const match = orders.find((o) => o.id === appContext.activePickingOrderId);
-      if (match && match.status === 'PICKING' && (match.assigned_to_id === currentUser?.id || isAdmin)) {
+      if (match && match.status === 'PICKING' && (match.assigned_to_id === currentUserId || isAdmin)) {
         setSelectedOrderId(match.id);
       } else {
         if (appContext.setActivePickingOrderId) {
@@ -200,7 +226,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       }
     } else {
       const pickingOrder = orders.find(
-        (o) => o.status === 'PICKING' && (o.assigned_to_id === currentUser?.id || isAdmin)
+        (o) => o.status === 'PICKING' && (o.assigned_to_id === currentUserId || isAdmin)
       );
       setSelectedOrderId(pickingOrder?.id || '');
     }
@@ -899,6 +925,61 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         successMessage: `Pedido ${currentOrder.order_number} conferido e enviado com sucesso para a esteira (Conferidos).`,
       },
     });
+  };
+
+  // Cancel Picking -> Releases lock and returns order back to PENDING ("Pendentes")
+  const handleCancelOrderPicking = () => {
+    if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
+
+    const releasedOrder: Order = {
+      ...currentOrder,
+      status: 'PENDING',
+      assigned_to_id: undefined,
+      assigned_to_name: undefined,
+      scanned_items: 0,
+      items: currentOrder.items.map((it) => ({
+        ...it,
+        quantity_scanned: 0,
+        status: 'PENDING' as const,
+      })),
+    };
+
+    updateOrderInStore(releasedOrder);
+
+    if (appContext.setActivePickingOrderId) {
+      appContext.setActivePickingOrderId(null);
+    }
+
+    setIsCameraOpen(false);
+    setShowCancelConfirm(false);
+    setBarcodeInput('');
+    setFeedbackMessage(null);
+    setDivergenceAlert(null);
+    setShowJustificationForm(false);
+    setShowLinkProductForm(false);
+    setShowDivergenceDrawer(false);
+    setSelectedOrderId('');
+    setSearchParams({}, { replace: true });
+
+    if (appContext.setLogs) {
+      appContext.setLogs((prev) => [
+        {
+          id: `log-cancel-pick-${Date.now()}`,
+          user_name: currentUser?.name || 'Operador',
+          action_type: 'SCAN_OUT',
+          location: 'Esteira de Pedidos',
+          details: `Cancelou a separação do pedido ${currentOrder.order_number} e devolveu para Pendentes.`,
+          created_at: 'Agora mesmo',
+        },
+        ...prev,
+      ]);
+    }
+
+    if (onGoBack) {
+      onGoBack();
+    } else {
+      navigate('/pedidos', { replace: true });
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1653,8 +1734,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
             </div>
           )}
 
-          {/* Finalize Button */}
-          <div style={{ paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
+          {/* Finalize & Cancel Picking Actions */}
+          <div style={{ paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <button
               type="button"
               disabled={!isAssociatedWithOrder || !allItemsChecked}
@@ -1677,6 +1758,61 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
               <span>Finalizar Bipagem</span>
               <ArrowRight size={15} />
             </button>
+
+            {isAssociatedWithOrder && !showCancelConfirm && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowCancelConfirm(true)}
+                style={{
+                  width: '100%',
+                  minHeight: '40px',
+                  justifyContent: 'center',
+                  borderRadius: '12px',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Cancelar separação
+              </button>
+            )}
+
+            {isAssociatedWithOrder && showCancelConfirm && (
+              <div
+                style={{
+                  padding: '12px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--border-hover)',
+                  background: 'var(--bg-surface-hover)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  Devolver {currentOrder?.order_number} para Pendentes?
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setShowCancelConfirm(false)}
+                    style={{ flex: 1, minHeight: '38px', borderRadius: '10px', fontSize: '12.5px' }}
+                  >
+                    Manter
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleCancelOrderPicking}
+                    style={{ flex: 1.2, minHeight: '38px', borderRadius: '10px', fontSize: '12.5px' }}
+                  >
+                    Confirmar
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

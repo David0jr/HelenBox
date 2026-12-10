@@ -7,16 +7,21 @@ import { QuickRelocateModal } from '../../features/relocate-stock/QuickRelocateM
 import { BarcodeThermalLabelModal } from '../../shared/ui/BarcodeThermalLabelModal';
 import { ProductDetailModal } from '../../shared/ui/ProductDetailModal';
 import { useApp } from '../../app/context/AppContext';
+import { useAuth } from '../../features/auth';
 import { useViewport } from '../../shared/hooks/useViewport';
 
 export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   const { isMobile, isTablet, isDesktop } = useViewport();
   const {
     theme,
     toggleTheme,
     products,
+    orders,
+    activePickingOrderId,
+    setActivePickingOrderId,
     relocateTarget,
     openRelocateModal,
     closeRelocateModal,
@@ -42,6 +47,36 @@ export const AppLayout: React.FC = () => {
     setIsTabletDrawerOpen(false);
     mainContentRef.current?.scrollTo({ top: 0 });
   }, [location.pathname]);
+
+  // Ao abrir ou reabrir o app com um pedido travado em separação, retoma direto na tela de Bipagem
+  useEffect(() => {
+    if (!user) return;
+    if (sessionStorage.getItem('helenbox_auto_resumed_picking_v1') === '1') return;
+
+    const currentUserId = user.id || 'user-admin';
+    const lockedOrder =
+      (activePickingOrderId
+        ? orders.find(
+            (o) =>
+              o.id === activePickingOrderId &&
+              o.status === 'PICKING' &&
+              (!o.assigned_to_id || o.assigned_to_id === currentUserId)
+          )
+        : null) ||
+      orders.find((o) => o.status === 'PICKING' && o.assigned_to_id === currentUserId) ||
+      null;
+
+    if (!lockedOrder) return;
+
+    if (activePickingOrderId !== lockedOrder.id) {
+      setActivePickingOrderId(lockedOrder.id);
+    }
+
+    sessionStorage.setItem('helenbox_auto_resumed_picking_v1', '1');
+    if (location.pathname === '/' || location.pathname === '/dashboard') {
+      navigate(`/bipagem-picking?orderId=${lockedOrder.id}`, { replace: true });
+    }
+  }, [user, orders, activePickingOrderId, setActivePickingOrderId, location.pathname, navigate]);
 
   const handleToggleSidebar = () => {
     setIsSidebarCollapsed((prev) => {
