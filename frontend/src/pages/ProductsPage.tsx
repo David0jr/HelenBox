@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Search,
   Plus,
@@ -12,7 +11,6 @@ import {
   X,
   Edit2,
   Trash2,
-  Check,
   Camera,
   MoreHorizontal,
   Eye,
@@ -21,6 +19,7 @@ import type { Product, ProductVariant, ProductUom } from '../shared/types';
 import { BackButton } from '../shared/ui/BackButton';
 import { ProductThumb } from '../shared/ui/ProductThumb';
 import { ProductDetailModal } from '../shared/ui/ProductDetailModal';
+import { EditProductModal, type EditProductFormState } from '../shared/ui/EditProductModal';
 import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
 import { SharedBarcodeResolverModal } from '../shared/ui/SharedBarcodeResolverModal';
 import { PaginationBar } from '../shared/ui/PaginationBar';
@@ -196,27 +195,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   // Estado dos Modais de CRUD de Produto e Variação
   const [editBarcodeCameraTarget, setEditBarcodeCameraTarget] = useState<'UNIT' | 'BOX' | null>(null);
-  const [editingProductForm, setEditingProductForm] = useState<{
-    product: Product & { variants: ProductVariant[] };
-    name_pt: string;
-    supplier_code: string;
-    category: string;
-    variant_id: string;
-    variant_sku: string;
-    factory_barcode: string;
-    box_barcode: string;
-    apply_barcode_to_all: boolean;
-    aroma_flavor: string;
-    stock_units: string;
-    boxes_count: string;
-    units_per_box: string;
-    is_mixed_box: boolean;
-    box_numbers: string;
-    packaging_info: string;
-    warehouse_code: string;
-    floor: string;
-    aisle: string;
-  } | null>(null);
+  const [editingProductForm, setEditingProductForm] = useState<EditProductFormState | null>(null);
 
   const [deletingProductTarget, setDeletingProductTarget] = useState<{
     product: Product & { variants: ProductVariant[] };
@@ -1758,419 +1737,21 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         </div>
       )}
 
-      {/* Modal: Editar Produto / Variação (portaled acima da barra inferior mobile) */}
-      {editingProductForm &&
-        createPortal(
-        <div
-          onClick={() => setEditingProductForm(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 2350,
-            padding: isMobile ? '0' : '16px',
-          }}
-        >
-          <form
-            className={isMobile ? 'hb-mobile-fullscreen' : 'card'}
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveEditedProduct}
-            style={{
-              width: '100%',
-              maxWidth: isMobile ? '100%' : '600px',
-              maxHeight: isMobile ? '100dvh' : '90vh',
-              height: isMobile ? '100dvh' : 'auto',
-              overflowY: 'auto',
-              padding: isMobile ? '16px 14px calc(24px + env(safe-area-inset-bottom, 0px))' : '24px',
-              borderRadius: isMobile ? '0' : '18px',
-              background: 'var(--bg-card)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '16px',
-              textAlign: 'left',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-                {isMobile && (
-                  <BackButton
-                    variant="icon"
-                    onClick={() => setEditingProductForm(null)}
-                    ariaLabel="Voltar"
-                  />
-                )}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--helen-red)', textTransform: 'uppercase' }}>
-                    EDITAR PRODUTO CADASTRADO
-                  </div>
-                  <h3 style={{ fontSize: '16px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {editingProductForm.name_pt} ({editingProductForm.variant_sku})
-                  </h3>
-                </div>
-              </div>
-              {!isMobile && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setEditingProductForm(null)}
-                  style={{ borderRadius: '50%', width: '32px', height: '32px', padding: 0, flexShrink: 0 }}
-                >
-                  <X size={16} />
-                </button>
-              )}
-            </div>
-
-            {editingProductForm.product.variants.length > 1 && (
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Selecionar Variação (SKU) para Editar
-                </label>
-                <select
-                  className="input"
-                  value={editingProductForm.variant_id}
-                  onChange={(e) => {
-                    const targetVar = editingProductForm.product.variants.find((x) => x.id === e.target.value);
-                    if (targetVar) {
-                      openEditProductModal(editingProductForm.product, targetVar);
-                    }
-                  }}
-                  style={{ width: '100%', fontWeight: 700 }}
-                >
-                  {editingProductForm.product.variants.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.variant_sku} — {v.aroma_flavor || editingProductForm.product.name_pt}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '2fr 1fr', gap: '12px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Nome do Produto *
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.name_pt}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, name_pt: e.target.value })}
-                  required
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Categoria *
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.category}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, category: e.target.value })}
-                  required
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Descrição / Especificação
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.aroma_flavor}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, aroma_flavor: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Código SKU *
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.variant_sku}
-                  onChange={(e) =>
-                    setEditingProductForm({
-                      ...editingProductForm,
-                      variant_sku: e.target.value,
-                      supplier_code:
-                        editingProductForm.product.variants.length <= 1
-                          ? e.target.value
-                          : editingProductForm.supplier_code,
-                    })
-                  }
-                  required
-                  style={{ width: '100%', fontFamily: 'var(--font-mono)', fontWeight: 700 }}
-                />
-              </div>
-
-              <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                    EAN Unidade / Frasco (1 un)
-                  </label>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Ex: 6972760070118"
-                      value={editingProductForm.factory_barcode}
-                      onChange={(e) =>
-                        setEditingProductForm({ ...editingProductForm, factory_barcode: e.target.value })
-                      }
-                      style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => {
-                        audioFeedback.unlock();
-                        setEditBarcodeCameraTarget('UNIT');
-                      }}
-                      title="Ler código do frasco com a câmera"
-                      style={{
-                        height: '38px',
-                        padding: '0 12px',
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Camera size={14} />
-                      <span>Ler</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                    EAN Caixinha ({editingProductForm.units_per_box || '12'} un)
-                  </label>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Ex: 6972760070224"
-                      value={editingProductForm.box_barcode}
-                      onChange={(e) =>
-                        setEditingProductForm({ ...editingProductForm, box_barcode: e.target.value })
-                      }
-                      style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        audioFeedback.unlock();
-                        setEditBarcodeCameraTarget('BOX');
-                      }}
-                      title="Ler código da caixinha com a câmera"
-                      style={{
-                        height: '38px',
-                        padding: '0 12px',
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Camera size={14} />
-                      <span>Ler</span>
-                    </button>
-                  </div>
-                </div>
-
-                {editingProductForm.product.variants.length > 1 && (
-                  <label
-                    style={{
-                      gridColumn: '1 / -1',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '7px',
-                      fontSize: '12px',
-                      color: 'var(--text-secondary)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={editingProductForm.apply_barcode_to_all}
-                      onChange={(e) =>
-                        setEditingProductForm({
-                          ...editingProductForm,
-                          apply_barcode_to_all: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>Aplicar estes códigos de barras em todas as {editingProductForm.product.variants.length} variações deste produto</span>
-                  </label>
-                )}
-              </div>
-
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Embalagem
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.packaging_info}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, packaging_info: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)', gap: '12px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Estoque (Peças)
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  value={editingProductForm.stock_units}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, stock_units: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Caixas
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  value={editingProductForm.boxes_count}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, boxes_count: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Unid. / Caixa
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  value={editingProductForm.units_per_box}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, units_per_box: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Nº das Caixas
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  value={editingProductForm.box_numbers}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, box_numbers: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '12px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Galpão
-                </label>
-                <select
-                  className="input"
-                  value={editingProductForm.warehouse_code}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, warehouse_code: e.target.value })}
-                  style={{ width: '100%' }}
-                >
-                  {appContext.warehouses.map((wh) => (
-                    <option key={wh.id} value={wh.code}>
-                      {wh.name} ({wh.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Piso / Andar
-                </label>
-                <select
-                  className="input"
-                  value={editingProductForm.floor}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, floor: e.target.value })}
-                  style={{ width: '100%' }}
-                >
-                  {(appContext.storageFloors.filter((f) => f.warehouse_code === editingProductForm.warehouse_code).length > 0
-                    ? appContext.storageFloors.filter((f) => f.warehouse_code === editingProductForm.warehouse_code)
-                    : [{ id: 'p1', code: 'P1', name: 'Piso 1' }]
-                  ).map((fl) => (
-                    <option key={fl.id} value={fl.code}>
-                      {fl.name} ({fl.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Rua
-                </label>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Ex: A, B, C..."
-                  value={editingProductForm.aisle}
-                  onChange={(e) => setEditingProductForm({ ...editingProductForm, aisle: e.target.value.toUpperCase() })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={editingProductForm.is_mixed_box}
-                onChange={(e) => setEditingProductForm({ ...editingProductForm, is_mixed_box: e.target.checked })}
-              />
-              <span>Possui caixa mista compartilhada (+1 mista)</span>
-            </label>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setEditingProductForm(null)}>
-                Cancelar
-              </button>
-              <button type="submit" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Check size={15} />
-                <span>Salvar Alterações</span>
-              </button>
-            </div>
-          </form>
-        </div>,
-        document.body
-      )}
+      {/* Modal: Editar Produto / Variação (Redesign Executivo Minimalista) */}
+      <EditProductModal
+        form={editingProductForm}
+        warehouses={appContext.warehouses}
+        storageFloors={appContext.storageFloors}
+        storageAisles={appContext.storageAisles}
+        onChange={setEditingProductForm}
+        onSelectVariant={(prod, targetVar) => openEditProductModal(prod, targetVar)}
+        onScanBarcode={(target) => {
+          audioFeedback.unlock();
+          setEditBarcodeCameraTarget(target);
+        }}
+        onSubmit={handleSaveEditedProduct}
+        onClose={() => setEditingProductForm(null)}
+      />
 
       {/* Modal: Confirmar Exclusão de Produto / Variação */}
       {deletingProductTarget && (
