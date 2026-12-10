@@ -381,7 +381,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   letterSpacing: '0.4px',
                 }}
               >
-                {v.factory_barcode && !v.box_numbers ? 'Código de Barras' : 'Nº das Caixas'}
+                {(v.factory_barcode || v.box_barcode) && !v.box_numbers ? 'Códigos de Barras' : 'Nº das Caixas'}
               </div>
               <div
                 style={{
@@ -395,7 +395,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   lineHeight: 1.35,
                 }}
               >
-                {v.factory_barcode && !v.box_numbers ? (
+                {(v.factory_barcode || v.box_barcode) && !v.box_numbers ? (
                   <Barcode size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
                 ) : (
                   <Boxes size={13} color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -404,13 +404,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   {v.box_numbers
                     ? `Cx #${v.box_numbers}`
                     : v.factory_barcode
-                    ? v.factory_barcode
+                    ? `Un: ${v.factory_barcode}`
+                    : v.box_barcode
+                    ? `Cx: ${v.box_barcode}`
                     : 'Não informado'}
                 </span>
               </div>
               {v.box_numbers && v.factory_barcode && (
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-                  EAN {v.factory_barcode}
+                  Un: {v.factory_barcode}
+                </div>
+              )}
+              {v.box_barcode && (v.factory_barcode || v.box_numbers) && (
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  Cx ({v.units_per_box || 12} un): {v.box_barcode}
                 </div>
               )}
               {v.container_date && (

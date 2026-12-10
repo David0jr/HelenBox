@@ -78,6 +78,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         if (
           v.variant_sku.toLowerCase() === lower ||
           (v.factory_barcode && v.factory_barcode.toLowerCase() === lower) ||
+          (v.box_barcode && v.box_barcode.toLowerCase() === lower) ||
           v.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
           prod.sku_helenbox.toLowerCase() === lower ||
           prod.supplier_code.toLowerCase() === lower
@@ -141,7 +142,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   } | null>(null);
 
   // Estado dos Modais de CRUD de Produto e Variação
-  const [isEditBarcodeCameraOpen, setIsEditBarcodeCameraOpen] = useState(false);
+  const [editBarcodeCameraTarget, setEditBarcodeCameraTarget] = useState<'UNIT' | 'BOX' | null>(null);
   const [editingProductForm, setEditingProductForm] = useState<{
     product: Product & { variants: ProductVariant[] };
     name_pt: string;
@@ -150,6 +151,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     variant_id: string;
     variant_sku: string;
     factory_barcode: string;
+    box_barcode: string;
     apply_barcode_to_all: boolean;
     aroma_flavor: string;
     stock_units: string;
@@ -182,6 +184,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       variant_id: v?.id || '',
       variant_sku: v?.variant_sku || prod.supplier_code,
       factory_barcode: v?.factory_barcode || '',
+      box_barcode: v?.box_barcode || '',
       apply_barcode_to_all: prod.variants.length > 1,
       aroma_flavor: v?.aroma_flavor || '',
       stock_units: String(v?.stock_units ?? prod.total_stock_units ?? 0),
@@ -207,10 +210,15 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     const updatedUnitsPerBox = parseInt(editingProductForm.units_per_box, 10);
 
     const cleanFactoryBarcode = editingProductForm.factory_barcode.trim() || undefined;
+    const cleanBoxBarcode = editingProductForm.box_barcode.trim() || undefined;
     const updatedVariants = product.variants.map((v) => {
       if (v.id !== editingProductForm.variant_id) {
-        if (editingProductForm.apply_barcode_to_all && cleanFactoryBarcode) {
-          return { ...v, factory_barcode: cleanFactoryBarcode };
+        if (editingProductForm.apply_barcode_to_all) {
+          return {
+            ...v,
+            factory_barcode: cleanFactoryBarcode ?? v.factory_barcode,
+            box_barcode: cleanBoxBarcode ?? v.box_barcode,
+          };
         }
         return v;
       }
@@ -218,6 +226,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         ...v,
         variant_sku: editingProductForm.variant_sku.trim() || v.variant_sku,
         factory_barcode: cleanFactoryBarcode,
+        box_barcode: cleanBoxBarcode,
         aroma_flavor: editingProductForm.aroma_flavor.trim() || undefined,
         stock_units: updatedStock,
         boxes_count: updatedBoxes,
@@ -1644,48 +1653,88 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 />
               </div>
 
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                  Código de Barras (EAN)
-                </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Ex: 6972760070224"
-                    value={editingProductForm.factory_barcode}
-                    onChange={(e) =>
-                      setEditingProductForm({ ...editingProductForm, factory_barcode: e.target.value })
-                    }
-                    style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => {
-                      audioFeedback.unlock();
-                      setIsEditBarcodeCameraOpen(true);
-                    }}
-                    title="Ler código de barras com a câmera"
-                    style={{
-                      height: '38px',
-                      padding: '0 14px',
-                      borderRadius: '10px',
-                      fontSize: '12.5px',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Camera size={15} />
-                    <span>Ler</span>
-                  </button>
+              <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    EAN Unidade / Frasco (1 un)
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Ex: 6972760070118"
+                      value={editingProductForm.factory_barcode}
+                      onChange={(e) =>
+                        setEditingProductForm({ ...editingProductForm, factory_barcode: e.target.value })
+                      }
+                      style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        audioFeedback.unlock();
+                        setEditBarcodeCameraTarget('UNIT');
+                      }}
+                      title="Ler código do frasco com a câmera"
+                      style={{
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Camera size={14} />
+                      <span>Ler</span>
+                    </button>
+                  </div>
                 </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    EAN Caixinha ({editingProductForm.units_per_box || '12'} un)
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Ex: 6972760070224"
+                      value={editingProductForm.box_barcode}
+                      onChange={(e) =>
+                        setEditingProductForm({ ...editingProductForm, box_barcode: e.target.value })
+                      }
+                      style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        audioFeedback.unlock();
+                        setEditBarcodeCameraTarget('BOX');
+                      }}
+                      title="Ler código da caixinha com a câmera"
+                      style={{
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Camera size={14} />
+                      <span>Ler</span>
+                    </button>
+                  </div>
+                </div>
+
                 {editingProductForm.product.variants.length > 1 && (
                   <label
                     style={{
+                      gridColumn: '1 / -1',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '7px',
-                      marginTop: '7px',
                       fontSize: '12px',
                       color: 'var(--text-secondary)',
                       cursor: 'pointer',
@@ -1701,7 +1750,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         })
                       }
                     />
-                    <span>Aplicar este código de barras em todas as {editingProductForm.product.variants.length} variações deste produto</span>
+                    <span>Aplicar estes códigos de barras em todas as {editingProductForm.product.variants.length} variações deste produto</span>
                   </label>
                 )}
               </div>
@@ -1937,17 +1986,27 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         feedback={scanCameraFeedback}
       />
 
-      {/* Câmera para Vincular Código de Barras (EAN) ao Editar Produto */}
+      {/* Câmera para Vincular Código de Barras (Frasco ou Caixinha) ao Editar Produto */}
       <CameraBarcodeScannerModal
-        isOpen={isEditBarcodeCameraOpen}
-        onClose={() => setIsEditBarcodeCameraOpen(false)}
+        isOpen={Boolean(editBarcodeCameraTarget)}
+        onClose={() => setEditBarcodeCameraTarget(null)}
         onDetected={(code) => {
           audioFeedback.playScanSuccess();
-          setEditingProductForm((prev) => (prev ? { ...prev, factory_barcode: code.trim() } : prev));
-          setIsEditBarcodeCameraOpen(false);
+          const clean = code.trim();
+          setEditingProductForm((prev) => {
+            if (!prev) return prev;
+            return editBarcodeCameraTarget === 'BOX'
+              ? { ...prev, box_barcode: clean }
+              : { ...prev, factory_barcode: clean };
+          });
+          setEditBarcodeCameraTarget(null);
         }}
         mode="lookup"
-        subtitle="Ler Código de Barras do Produto"
+        subtitle={
+          editBarcodeCameraTarget === 'BOX'
+            ? 'Ler Código da Caixinha'
+            : 'Ler Código do Frasco (Unidade)'
+        }
       />
     </div>
   );

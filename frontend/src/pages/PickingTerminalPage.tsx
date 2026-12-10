@@ -42,6 +42,9 @@ interface ActiveDivergenceAlert {
   productDescription?: string;
   productImage?: string;
   isCatalogMatch: boolean;
+  scannedUnitKind?: 'UNIT' | 'BOX';
+  scannedMultiplier?: number;
+  customWarning?: string;
   matchingItem: OrderItem | null;
 }
 
@@ -55,6 +58,8 @@ interface SharedBarcodeOption {
 interface SharedBarcodePrompt {
   scannedCode: string;
   familyTitle: string;
+  unitKind: 'UNIT' | 'BOX';
+  multiplier: number;
   options: SharedBarcodeOption[];
 }
 
@@ -113,6 +118,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const [showJustificationForm, setShowJustificationForm] = useState(false);
   const [showLinkProductForm, setShowLinkProductForm] = useState(false);
   const [linkProductSearch, setLinkProductSearch] = useState('');
+  const [linkBarcodeType, setLinkBarcodeType] = useState<'UNIT' | 'BOX'>('UNIT');
+  const [linkBoxQty, setLinkBoxQty] = useState('12');
   const [justificationReason, setJustificationReason] = useState(PRESET_JUSTIFICATIONS[0]);
   const [customJustificationText, setCustomJustificationText] = useState('');
   const [showDivergenceDrawer, setShowDivergenceDrawer] = useState(false);
@@ -148,6 +155,7 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         const isMatch =
           variant.variant_sku.toLowerCase() === lower ||
           (variant.factory_barcode && variant.factory_barcode.toLowerCase() === lower) ||
+          (variant.box_barcode && variant.box_barcode.toLowerCase() === lower) ||
           variant.uoms?.some((u) => u.barcode.toLowerCase() === lower) ||
           prod.sku_helenbox.toLowerCase() === lower ||
           prod.supplier_code.toLowerCase() === lower;
@@ -279,17 +287,19 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
     };
   };
 
-  // Core confirmation for a matched item (used by direct scan AND after choosing color on shared EAN)
+  // Core confirmation for a matched item (supports +1 unit bottle scans AND +N closed box scans)
   const commitScannedOrderItem = (
     matchingItemIndex: number,
     cleanCode: string,
-    customLabel?: string
+    customLabel?: string,
+    incrementBy: number = 1
   ) => {
     if (!currentOrder) return;
     const targetItem = currentOrder.items[matchingItemIndex];
+    const remaining = Math.max(0, targetItem.quantity_ordered - targetItem.quantity_scanned);
 
-    // DIVERGÊNCIA REGRA 2: PRODUTO A MAIS (QUANTIDADE EXCEDIDA)
-    if (targetItem.quantity_scanned >= targetItem.quantity_ordered) {
+    // DIVERGÊNCIA REGRA 2: PRODUTO A MAIS (ou caixinha fechada excedendo o restante do pedido)
+    if (targetItem.quantity_scanned >= targetItem.quantity_ordered || targetItem.quantity_scanned + incrementBy > targetItem.quantity_ordered) {
       audioFeedback.playScanError();
 
       const matchedProd = appContext.products.find((p) =>
@@ -308,6 +318,11 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         targetItem.uom_type || '',
       ].filter(Boolean);
 
+      const boxOverflowWarning =
+        incrementBy > 1 && remaining > 0
+          ? `Caixinha (${incrementBy} un) excede o restante do pedido (${remaining} un). Abra a caixa e bipe os frascos avulsos.`
+          : undefined;
+
       setDivergenceAlert({
         divergenceType: 'QUANTITY_EXCEEDED',
         scannedCode: cleanCode,
@@ -315,19 +330,23 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         productDescription: preview.description || (fallbackDescParts.length > 0 ? fallbackDescParts.join(' · ') : undefined),
         productImage: preview.image,
         isCatalogMatch: true,
+        scannedUnitKind: incrementBy > 1 ? 'BOX' : 'UNIT',
+        scannedMultiplier: incrementBy,
+        customWarning: boxOverflowWarning,
         matchingItem: targetItem,
       });
       setShowJustificationForm(false);
+      setShowLinkProductForm(false);
       setCustomJustificationText('');
       setBarcodeInput('');
       return;
     }
 
-    // BIPAGEM NORMAL VÁLIDA
+    // BIPAGEM NORMAL VÁLIDA (+1 frasco ou +N caixinha)
     audioFeedback.playScanSuccess();
     const updatedItems = currentOrder.items.map((it, idx) => {
       if (idx !== matchingItemIndex) return it;
-      const nextQty = it.quantity_scanned + 1;
+      const nextQty = it.quantity_scanned + incrementBy;
       return {
         ...it,
         quantity_scanned: nextQty,
@@ -346,7 +365,10 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
 
     updateOrderInStore(updatedOrder);
     setFeedbackMessage({
-      text: `✓ Bipado: ${customLabel || target.product_name} (${target.quantity_scanned}/${target.quantity_ordered})`,
+      text:
+        incrementBy > 1
+          ? `✓ Caixinha (+${incrementBy} un): ${customLabel || target.product_name} (${target.quantity_scanned}/${target.quantity_ordered})`
+          : `✓ Bipado: ${customLabel || target.product_name} (${target.quantity_scanned}/${target.quantity_ordered})`,
       type: 'success',
     });
 
@@ -377,6 +399,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const handleSelectSharedVariant = (opt: SharedBarcodeOption) => {
     if (!sharedBarcodePrompt) return;
     const scannedCode = sharedBarcodePrompt.scannedCode;
+    const scannedUnitKind = sharedBarcodePrompt.unitKind;
+    const scannedMultiplier = sharedBarcodePrompt.multiplier;
     const variantLabel = opt.variant.aroma_flavor || opt.variant.color_name || opt.variant.color_code || opt.variant.variant_sku;
     const displayName = `${opt.product.name_pt} — ${variantLabel}`;
 
@@ -394,31 +418,45 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         productDescription: preview.description || variantLabel,
         productImage: preview.image,
         isCatalogMatch: true,
+        scannedUnitKind,
+        scannedMultiplier,
         matchingItem: null,
       });
       setShowJustificationForm(false);
+      setShowLinkProductForm(false);
       setCustomJustificationText('');
       setBarcodeInput('');
       return;
     }
 
-    commitScannedOrderItem(opt.orderItemIndex, scannedCode, displayName);
+    commitScannedOrderItem(opt.orderItemIndex, scannedCode, displayName, scannedMultiplier);
   };
 
-  // Barcode Scanning with Shared Factory EAN Color Picker & Security Divergence Validation
+  // Barcode Scanning with Unit (+1) vs Closed Box (+N), Shared Factory EAN Picker & Divergence Validation
   const handleScan = (codeToScan: string) => {
     if (!currentOrder || !isAssociatedWithOrder || isClaimedByOtherUser) return;
     const cleanCode = codeToScan.trim();
     if (!cleanCode) return;
     const lowerCode = cleanCode.toLowerCase();
 
-    // 1. Check if this code is a SHARED factory EAN from China (belongs to 2+ colors/variants)
+    // 1. Check if this code is a SHARED factory EAN (unit/bottle OR closed box) across 2+ colors/variants
     const sharedMatches: SharedBarcodeOption[] = [];
+    let sharedUnitKind: 'UNIT' | 'BOX' = 'UNIT';
+    let sharedMultiplier = 1;
+
     for (const prod of appContext.products) {
       for (const variant of prod.variants || []) {
-        const matchesFactoryEan =
-          variant.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode;
-        if (matchesFactoryEan) {
+        const matchesUnitEan = Boolean(
+          variant.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode
+        );
+        const matchesBoxEan = Boolean(
+          variant.box_barcode && variant.box_barcode.toLowerCase() === lowerCode
+        );
+        if (matchesUnitEan || matchesBoxEan) {
+          if (matchesBoxEan && !matchesUnitEan) {
+            sharedUnitKind = 'BOX';
+            sharedMultiplier = Math.max(2, variant.units_per_box || 12);
+          }
           const idx = findOrderItemIndexForVariant(currentOrder, variant);
           sharedMatches.push({
             product: prod,
@@ -444,6 +482,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       setSharedBarcodePrompt({
         scannedCode: cleanCode,
         familyTitle: sharedMatches[0].product.name_pt,
+        unitKind: sharedUnitKind,
+        multiplier: sharedMultiplier,
         options: sharedMatches,
       });
       setSharedColorSearch('');
@@ -451,21 +491,30 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       return;
     }
 
-    // 2. Direct unique scan (unique EAN, SKU, or HelenBox UN-/DZ-/CX- label)
+    // 2. Direct unique scan (unique unit EAN, box EAN, SKU, or HelenBox UN-/DZ-/CX- label)
+    let resolvedMultiplier = 1;
     const matchingItemIndex = currentOrder.items.findIndex((it) => {
       const vSku = it.variant_sku.toLowerCase();
-      if (vSku === lowerCode) return true;
-      if (lowerCode.includes(vSku)) return true;
-      if (cleanCode === it.id) return true;
+      if (vSku === lowerCode || lowerCode.includes(vSku) || cleanCode === it.id) {
+        resolvedMultiplier = 1;
+        return true;
+      }
       const prod = appContext.products.find((p) =>
         p.variants?.some((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku)
       );
       if (prod) {
         const variant = prod.variants?.find((v) => v.id === it.variant_id || v.variant_sku.toLowerCase() === vSku);
-        if (
-          variant?.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode) ||
-          (variant?.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode)
-        ) {
+        if (variant?.factory_barcode && variant.factory_barcode.toLowerCase() === lowerCode) {
+          resolvedMultiplier = 1;
+          return true;
+        }
+        if (variant?.box_barcode && variant.box_barcode.toLowerCase() === lowerCode) {
+          resolvedMultiplier = Math.max(2, variant.units_per_box || 12);
+          return true;
+        }
+        const matchedUom = variant?.uoms?.find((u) => u.barcode.toLowerCase() === lowerCode);
+        if (matchedUom) {
+          resolvedMultiplier = Math.max(1, matchedUom.multiplier || 1);
           return true;
         }
       }
@@ -479,16 +528,31 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       // Find real product (name, 1-line description & thumbnail) in catalog if registered
       let foundProduct: (Product & { variants: ProductVariant[] }) | null = null;
       let foundVariant: ProductVariant | null = null;
+      let detectedUnitKind: 'UNIT' | 'BOX' = 'UNIT';
+      let detectedMultiplier = 1;
 
       for (const p of appContext.products) {
         for (const v of p.variants || []) {
-          if (
-            (v.factory_barcode && v.factory_barcode.toLowerCase() === lowerCode) ||
-            v.uoms?.some((u) => u.barcode.toLowerCase() === lowerCode) ||
-            (v.variant_sku && v.variant_sku.toLowerCase() === lowerCode)
-          ) {
+          if (v.factory_barcode && v.factory_barcode.toLowerCase() === lowerCode) {
             foundProduct = p;
             foundVariant = v;
+            detectedUnitKind = 'UNIT';
+            detectedMultiplier = 1;
+            break;
+          }
+          if (v.box_barcode && v.box_barcode.toLowerCase() === lowerCode) {
+            foundProduct = p;
+            foundVariant = v;
+            detectedUnitKind = 'BOX';
+            detectedMultiplier = Math.max(2, v.units_per_box || 12);
+            break;
+          }
+          const uomHit = v.uoms?.find((u) => u.barcode.toLowerCase() === lowerCode);
+          if (uomHit || (v.variant_sku && v.variant_sku.toLowerCase() === lowerCode)) {
+            foundProduct = p;
+            foundVariant = v;
+            detectedUnitKind = uomHit && uomHit.multiplier > 1 ? 'BOX' : 'UNIT';
+            detectedMultiplier = uomHit ? Math.max(1, uomHit.multiplier) : 1;
             break;
           }
         }
@@ -526,15 +590,18 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
         productDescription: isCatalogMatch ? preview.description : undefined,
         productImage: isCatalogMatch ? preview.image : undefined,
         isCatalogMatch,
+        scannedUnitKind: isCatalogMatch ? detectedUnitKind : undefined,
+        scannedMultiplier: isCatalogMatch ? detectedMultiplier : undefined,
         matchingItem: null,
       });
       setShowJustificationForm(false);
+      setShowLinkProductForm(false);
       setCustomJustificationText('');
       setBarcodeInput('');
       return;
     }
 
-    commitScannedOrderItem(matchingItemIndex, cleanCode);
+    commitScannedOrderItem(matchingItemIndex, cleanCode, undefined, resolvedMultiplier);
   };
 
   // Decrement 1 scanned unit from an order item
@@ -626,8 +693,13 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
   const handleLinkScannedBarcodeToProduct = (targetProduct: Product & { variants: ProductVariant[] }) => {
     if (!divergenceAlert) return;
     const code = divergenceAlert.scannedCode;
+    const boxQty = Math.max(2, parseInt(linkBoxQty, 10) || 12);
+    const incrementBy = linkBarcodeType === 'BOX' ? boxQty : 1;
+
     const updatedProd = appContext.linkBarcodeToProduct(targetProduct.id, code, {
       applyToAllVariants: true,
+      targetType: linkBarcodeType,
+      boxMultiplier: boxQty,
     });
 
     setShowLinkProductForm(false);
@@ -661,6 +733,8 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
           setSharedBarcodePrompt({
             scannedCode: code,
             familyTitle: updatedProd.name_pt,
+            unitKind: linkBarcodeType,
+            multiplier: incrementBy,
             options: sharedOpts,
           });
           setSharedColorSearch('');
@@ -669,14 +743,17 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
       } else if (updatedProd.variants.length === 1) {
         const idx = findOrderItemIndexForVariant(currentOrder, updatedProd.variants[0]);
         if (idx >= 0) {
-          commitScannedOrderItem(idx, code);
+          commitScannedOrderItem(idx, code, undefined, incrementBy);
           return;
         }
       }
     }
 
     setFeedbackMessage({
-      text: `EAN ${code} vinculado a ${targetProduct.name_pt} (${targetProduct.supplier_code}).`,
+      text:
+        linkBarcodeType === 'BOX'
+          ? `EAN Caixinha (${boxQty} un) ${code} vinculado a ${targetProduct.name_pt}.`
+          : `EAN Frasco (1 un) ${code} vinculado a ${targetProduct.name_pt}.`,
       type: 'success',
     });
     setTimeout(() => setFeedbackMessage(null), 4000);
@@ -2007,9 +2084,16 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                     )}
 
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.4, marginTop: '2px' }}>
-                      {divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
+                      {divergenceAlert.customWarning ? (
+                        <>{divergenceAlert.customWarning}</>
+                      ) : divergenceAlert.divergenceType === 'NOT_IN_ORDER' ? (
                         divergenceAlert.isCatalogMatch ? (
-                          <>Não pertence a este pedido · Cód. {divergenceAlert.scannedCode}</>
+                          <>
+                            {divergenceAlert.scannedUnitKind === 'BOX'
+                              ? `Caixinha (${divergenceAlert.scannedMultiplier || 12} un) · `
+                              : 'Frasco (1 un) · '}
+                            Não pertence a este pedido · Cód. {divergenceAlert.scannedCode}
+                          </>
                         ) : (
                           <>Cód. {divergenceAlert.scannedCode} não localizado no catálogo nem no pedido.</>
                         )
@@ -2045,8 +2129,74 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                       Vincular EAN {divergenceAlert.scannedCode}
                     </span>
                     <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                      Salvo para todas as cores
+                      Tipo de embalagem
                     </span>
+                  </div>
+
+                  {/* Selector: Frasco (1 un) vs Caixinha (N un) */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setLinkBarcodeType('UNIT')}
+                      style={{
+                        flex: 1,
+                        minHeight: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: linkBarcodeType === 'UNIT' ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: linkBarcodeType === 'UNIT' ? 'var(--helen-black)' : 'var(--bg-card)',
+                        color: linkBarcodeType === 'UNIT' ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Frasco (1 un)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkBarcodeType('BOX')}
+                      style={{
+                        flex: 1,
+                        minHeight: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: linkBarcodeType === 'BOX' ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: linkBarcodeType === 'BOX' ? 'var(--helen-black)' : 'var(--bg-card)',
+                        color: linkBarcodeType === 'BOX' ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Caixinha ({Math.max(2, parseInt(linkBoxQty, 10) || 12)} un)
+                    </button>
+                    {linkBarcodeType === 'BOX' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="number"
+                          min={2}
+                          max={500}
+                          value={linkBoxQty}
+                          onChange={(e) => setLinkBoxQty(e.target.value)}
+                          aria-label="Unidades na caixinha"
+                          style={{
+                            width: '62px',
+                            height: '38px',
+                            padding: '0 8px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-hover)',
+                            background: 'var(--bg-input)',
+                            color: 'var(--text-primary)',
+                            fontSize: isMobile ? '16px' : '13px',
+                            fontWeight: 600,
+                            textAlign: 'center',
+                            outline: 'none',
+                          }}
+                        />
+                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>un</span>
+                      </div>
+                    )}
                   </div>
 
                   <div
@@ -2419,7 +2569,12 @@ export const PickingTerminalPage: React.FC<PickingTerminalPageProps> = ({
                   }}
                 >
                   <Layers size={12} />
-                  <span>EAN COMPARTILHADO • {sharedBarcodePrompt.scannedCode}</span>
+                  <span>
+                    {sharedBarcodePrompt.unitKind === 'BOX'
+                      ? `CAIXINHA (+${sharedBarcodePrompt.multiplier} UN)`
+                      : 'FRASCO (+1 UN)'}{' '}
+                    • {sharedBarcodePrompt.scannedCode}
+                  </span>
                 </div>
                 <h2
                   style={{

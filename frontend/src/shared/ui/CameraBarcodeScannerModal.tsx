@@ -90,6 +90,68 @@ const enhanceAntiGlareInPlace = (imgData: ImageData): void => {
   }
 };
 
+// Specialized filter for WHITE barcodes printed on COLORED/DARK glass bottles (e.g., white ink on red/pink/black nail polish):
+// min(R,G,B) turns red/pink/blue/black glass near 0 and white ink bars near 255 -> inverting yields crisp black-on-white bars!
+const enhanceWhiteOnColorInPlace = (imgData: ImageData): void => {
+  const data = imgData.data;
+  const len = data.length;
+  const hist = new Uint32Array(256);
+  let sampleCount = 0;
+
+  for (let i = 0; i < len; i += 16) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const w = r < g ? (r < b ? r : b) : g < b ? g : b;
+    hist[w]++;
+    sampleCount++;
+  }
+
+  if (sampleCount === 0) return;
+
+  const lowTarget = Math.floor(sampleCount * 0.12);
+  const highTarget = Math.floor(sampleCount * 0.96);
+  let acc = 0;
+  let lo = 0;
+  let hi = 255;
+
+  for (let b = 0; b < 256; b++) {
+    acc += hist[b];
+    if (acc >= lowTarget) {
+      lo = b;
+      break;
+    }
+  }
+  acc = 0;
+  for (let b = 0; b < 256; b++) {
+    acc += hist[b];
+    if (acc >= highTarget) {
+      hi = b;
+      break;
+    }
+  }
+
+  const range = Math.max(20, hi - lo);
+  // Inverted LUT: colored glass (low min-channel) -> 255 (white), white barcode ink (high min-channel) -> 0 (black)
+  const invLut = new Uint8ClampedArray(256);
+  for (let b = 0; b < 256; b++) {
+    const norm = Math.max(0, Math.min(1, (b - lo) / range));
+    const boosted = Math.pow(norm, 0.85);
+    invLut[b] = Math.round((1 - boosted) * 255);
+  }
+
+  for (let i = 0; i < len; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const w = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const v = invLut[w];
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+  }
+};
+
 export interface CameraScannerFeedback {
   text: string;
   type: 'success' | 'error' | 'warning';
@@ -366,15 +428,16 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
 
         const runWasmPass = async (
           vid: HTMLVideoElement,
-          modePass: 'sharp' | 'antiglare' | 'wide'
+          modePass: 'sharp' | 'antiglare' | 'whiteOnColor' | 'wide'
         ) => {
           const canvas = canvasRef.current;
           if (!canvas) return;
 
           const vw = vid.videoWidth;
           const vh = vid.videoHeight;
-          const wRatio = modePass === 'wide' ? 0.94 : modePass === 'antiglare' ? 0.76 : 0.86;
-          const hRatio = modePass === 'wide' ? 0.72 : modePass === 'antiglare' ? 0.42 : 0.52;
+          const isTight = modePass === 'antiglare' || modePass === 'whiteOnColor';
+          const wRatio = modePass === 'wide' ? 0.94 : isTight ? 0.76 : 0.86;
+          const hRatio = modePass === 'wide' ? 0.72 : isTight ? 0.42 : 0.52;
           const maxW = modePass === 'wide' ? 1080 : 1200;
 
           const cropW = Math.round(vw * wRatio);
@@ -397,16 +460,18 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
 
           if (modePass === 'antiglare') {
             enhanceAntiGlareInPlace(imgData);
+          } else if (modePass === 'whiteOnColor') {
+            enhanceWhiteOnColorInPlace(imgData);
           }
 
           const results = await readBarcodes(imgData, {
             formats: TARGET_FORMATS_ZXING,
             tryHarder: true,
             tryRotate: true,
-            tryInvert: true,
+            tryInvert: modePass !== 'whiteOnColor',
             tryDownscale: true,
             downscaleFactor: 2,
-            minLineCount: modePass === 'antiglare' ? 1 : 2,
+            minLineCount: isTight ? 1 : 2,
             maxNumberOfSymbols: 1,
             binarizer: modePass === 'wide' ? 'GlobalHistogram' : 'LocalAverage',
             textMode: 'Plain',
@@ -417,9 +482,9 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
             const value = hit?.text?.trim();
             if (!value) return;
 
-            // On single-line anti-glare reads, accept immediately for checksum-protected formats (EAN/UPC/Code128/QR)
+            // On single-line passes, accept immediately for checksum-protected formats (EAN/UPC/Code128/QR)
             // and require 2 consecutive hits within 600ms for non-checksum linear formats (Code39/ITF)
-            if (modePass === 'antiglare' && !CHECKSUM_SAFE_FORMATS.has(hit.format)) {
+            if (isTight && !CHECKSUM_SAFE_FORMATS.has(hit.format)) {
               const now = performance.now();
               if (pendingWeakHitRef.current.code === value && now - pendingWeakHitRef.current.at < 600) {
                 pendingWeakHitRef.current = { code: '', at: 0 };
@@ -449,8 +514,11 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
           try {
             frameTick = (frameTick + 1) % 4;
             if (nativeDetector) {
-              if (frameTick === 3) {
-                // Every 4th frame on Android, also run Anti-Glare C++ WASM pass for glossy nail polish bottles
+              if (frameTick === 2) {
+                // Dedicated pass for white barcodes on red/pink/black nail polish bottles
+                await runWasmPass(vid, 'whiteOnColor');
+              } else if (frameTick === 3) {
+                // Anti-glare pass for glossy bottles
                 await runWasmPass(vid, 'antiglare');
               } else {
                 const detected = await nativeDetector.detect(vid);
@@ -462,8 +530,15 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
                 }
               }
             } else {
-              // iOS Safari / iPad / Desktop: multi-pass ZXing-C++ WASM (Sharp -> Anti-Glare -> Sharp -> Wide)
-              const passMode = frameTick === 1 ? 'antiglare' : frameTick === 3 ? 'wide' : 'sharp';
+              // iOS Safari / iPad / Desktop: 4-pass ZXing-C++ WASM (Sharp -> Anti-Glare -> White-on-Color -> Wide)
+              const passMode =
+                frameTick === 1
+                  ? 'antiglare'
+                  : frameTick === 2
+                  ? 'whiteOnColor'
+                  : frameTick === 3
+                  ? 'wide'
+                  : 'sharp';
               await runWasmPass(vid, passMode);
             }
           } catch {

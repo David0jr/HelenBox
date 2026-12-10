@@ -7,6 +7,8 @@ interface CompactKyteVariant {
   lbl: string;
   c?: string;
   bc?: string;
+  bcBox?: string;
+  boxQty?: number;
   img?: string;
   out?: number;
 }
@@ -18,6 +20,8 @@ interface CompactKyteProduct {
   cat: string;
   d?: string;
   bc?: string;
+  bcBox?: string;
+  boxQty?: number;
   img?: string;
   tag?: string;
   out?: number;
@@ -207,11 +211,12 @@ const hydrateKyteProduct = (
             color_code: colorTag,
             volume: vVol,
             factory_barcode: v.bc || item.bc || undefined,
+            box_barcode: v.bcBox || item.bcBox || undefined,
             packaging_info: item.d || undefined,
             unit_label: 'Peça',
             stock_units: vStock,
-            boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (pack?.multiplier || 12))),
-            units_per_box: pack?.multiplier || 12,
+            boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (v.boxQty || item.boxQty || pack?.multiplier || 12))),
+            units_per_box: v.boxQty || item.boxQty || pack?.multiplier || 12,
             is_mixed_box: false,
             aisle: zone.aisle,
             shelf: zone.shelf,
@@ -236,11 +241,12 @@ const hydrateKyteProduct = (
               color_code: item.tag,
               volume: extractedVol,
               factory_barcode: item.bc || undefined,
+              box_barcode: item.bcBox || undefined,
               packaging_info: item.d || undefined,
               unit_label: 'Peça',
               stock_units: vStock,
-              boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (pack?.multiplier || 12))),
-              units_per_box: pack?.multiplier || 12,
+              boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (item.boxQty || pack?.multiplier || 12))),
+              units_per_box: item.boxQty || pack?.multiplier || 12,
               is_mixed_box: false,
               aisle: zone.aisle,
               shelf: zone.shelf,
@@ -386,11 +392,12 @@ const hydrateKyteFamilyGroup = (
           color_code: colorTag,
           volume: vVol,
           factory_barcode: v.bc || item.bc || undefined,
+          box_barcode: v.bcBox || item.bcBox || undefined,
           packaging_info: item.d || undefined,
           unit_label: 'Peça',
           stock_units: vStock,
-          boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (pack?.multiplier || 12))),
-          units_per_box: pack?.multiplier || 12,
+          boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (v.boxQty || item.boxQty || pack?.multiplier || 12))),
+          units_per_box: v.boxQty || item.boxQty || pack?.multiplier || 12,
           is_mixed_box: false,
           aisle: zone.aisle,
           shelf: zone.shelf,
@@ -416,11 +423,12 @@ const hydrateKyteFamilyGroup = (
         color_code: item.tag,
         volume: extractedVol,
         factory_barcode: item.bc || undefined,
+        box_barcode: item.bcBox || undefined,
         packaging_info: item.d || undefined,
         unit_label: 'Peça',
         stock_units: vStock,
-        boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (pack?.multiplier || 12))),
-        units_per_box: pack?.multiplier || 12,
+        boxes_count: vStock === 0 ? 0 : Math.max(1, Math.floor(vStock / (item.boxQty || pack?.multiplier || 12))),
+        units_per_box: item.boxQty || pack?.multiplier || 12,
         is_mixed_box: false,
         aisle: zone.aisle,
         shelf: zone.shelf,

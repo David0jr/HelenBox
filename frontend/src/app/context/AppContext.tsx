@@ -104,7 +104,12 @@ interface AppContextValue {
   linkBarcodeToProduct: (
     productId: string,
     barcode: string,
-    options?: { variantId?: string; applyToAllVariants?: boolean }
+    options?: {
+      variantId?: string;
+      applyToAllVariants?: boolean;
+      targetType?: 'UNIT' | 'BOX';
+      boxMultiplier?: number;
+    }
   ) => (Product & { variants: ProductVariant[] }) | null;
   deleteProduct: (productId: string) => void;
   deleteProductVariant: (productId: string, variantId: string) => void;
@@ -583,7 +588,12 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const linkBarcodeToProduct = (
     productId: string,
     rawBarcode: string,
-    options?: { variantId?: string; applyToAllVariants?: boolean }
+    options?: {
+      variantId?: string;
+      applyToAllVariants?: boolean;
+      targetType?: 'UNIT' | 'BOX';
+      boxMultiplier?: number;
+    }
   ): (Product & { variants: ProductVariant[] }) | null => {
     const cleanBarcode = rawBarcode.trim();
     if (!cleanBarcode) return null;
@@ -592,9 +602,19 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!target) return null;
 
     const applyAll = options?.applyToAllVariants !== false;
+    const isBox = options?.targetType === 'BOX';
+    const boxQty = Math.max(2, options?.boxMultiplier || 12);
+
     const updatedVariants = target.variants.map((v) => {
       const shouldUpdate = applyAll || !options?.variantId || v.id === options.variantId;
       if (!shouldUpdate) return v;
+      if (isBox) {
+        return {
+          ...v,
+          box_barcode: cleanBarcode,
+          units_per_box: boxQty,
+        };
+      }
       return {
         ...v,
         factory_barcode: cleanBarcode,
@@ -617,7 +637,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         user_name: user?.name || 'Operador',
         action_type: 'CREATE_PRODUCT',
         location: updatedProd.location_summary || 'Galpão 1',
-        details: `Vinculou código de barras EAN ${cleanBarcode} ao produto ${updatedProd.name_pt} (${updatedProd.supplier_code})`,
+        details: isBox
+          ? `Vinculou EAN de Caixinha (${boxQty} un) ${cleanBarcode} ao produto ${updatedProd.name_pt} (${updatedProd.supplier_code})`
+          : `Vinculou EAN de Unidade (Frasco) ${cleanBarcode} ao produto ${updatedProd.name_pt} (${updatedProd.supplier_code})`,
         created_at: 'Agora mesmo',
       },
       ...prev,
