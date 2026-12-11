@@ -208,6 +208,17 @@ export const helenboxApi = {
     };
   },
 
+  listAllCatalog: async () => {
+    const res = await apiRequest<{
+      items: Record<string, unknown>[];
+      total: number;
+    }>('/api/products/catalog');
+    return {
+      total: res.total,
+      items: res.items.map(mapBackendProductToFrontend),
+    };
+  },
+
   createProduct: async (product: Product & { variants: ProductVariant[] }) => {
     const body = {
       sku_helenbox: product.sku_helenbox,
@@ -267,6 +278,20 @@ export const helenboxApi = {
         floor_code?: string;
         aisle_code?: string;
       };
+      variants?: Array<{
+        id: string;
+        variant_sku?: string;
+        aroma_flavor?: string | null;
+        packaging_info?: string | null;
+        stock_units?: number;
+        boxes_count?: number;
+        units_per_box?: number;
+        is_mixed_box?: boolean;
+        box_numbers?: string | null;
+        warehouse_code?: string;
+        floor_code?: string;
+        aisle_code?: string;
+      }>;
       unit_barcodes?: string[];
       box_barcodes?: string[];
       apply_barcodes_to_all?: boolean;

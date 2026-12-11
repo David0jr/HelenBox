@@ -24,6 +24,10 @@ export class ProductUseCases {
     });
   }
 
+  async listAllCatalog(): Promise<ProductEntity[]> {
+    return this.productRepo.listAllCatalog();
+  }
+
   async getProductById(id: string): Promise<ProductEntity> {
     const product = await this.productRepo.findById(id);
     if (!product) throw new NotFoundError('Produto não encontrado.');

@@ -7,14 +7,15 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../features/auth';
+import { isSupabaseAuthConfigured } from '../shared/api/supabaseBrowserClient';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState('admin@helencolor.com.br');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState(() => (isSupabaseAuthConfigured ? '' : 'admin@helencolor.com.br'));
+  const [password, setPassword] = useState(() => (isSupabaseAuthConfigured ? '' : 'admin123'));
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);

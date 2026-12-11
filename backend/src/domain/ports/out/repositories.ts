@@ -75,6 +75,20 @@ export interface UpdateProductInput {
     floor_code?: string;
     aisle_code?: string;
   };
+  variants?: Array<{
+    id: string;
+    variant_sku?: string;
+    aroma_flavor?: string | null;
+    packaging_info?: string | null;
+    stock_units?: number;
+    boxes_count?: number;
+    units_per_box?: number;
+    is_mixed_box?: boolean;
+    box_numbers?: string | null;
+    warehouse_code?: string;
+    floor_code?: string;
+    aisle_code?: string;
+  }>;
   unit_barcodes?: string[];
   box_barcodes?: string[];
   apply_barcodes_to_all?: boolean;
@@ -82,6 +96,7 @@ export interface UpdateProductInput {
 
 export interface IProductRepository {
   list(filter: ListProductsFilter): Promise<PaginatedResult<ProductEntity>>;
+  listAllCatalog(): Promise<ProductEntity[]>;
   findById(id: string): Promise<ProductEntity | null>;
   findVariantById(variantId: string): Promise<{ product: ProductEntity; variant: ProductVariantEntity } | null>;
   create(input: CreateProductInput): Promise<ProductEntity>;

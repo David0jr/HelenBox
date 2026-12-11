@@ -18,6 +18,7 @@ import { useAuth } from '../features/auth';
 import { useApp } from '../app/context/AppContext';
 import { BackButton } from '../shared/ui/BackButton';
 import { useViewport } from '../shared/hooks/useViewport';
+import { getSupabaseBrowserClient, isSupabaseAuthConfigured } from '../shared/api/supabaseBrowserClient';
 
 interface SettingsPageProps {
   currentUser?: User;
@@ -66,17 +67,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const theme = propTheme || appContext.theme;
   const onToggleTheme = propOnToggleTheme || appContext.toggleTheme;
 
-  // Profile state
+  // Profile state (prioriza dados reais do Supabase Auth quando conectado)
   const [profile, setProfile] = useState<CorporateProfile>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return { ...DEFAULT_PROFILE, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_PROFILE,
+          ...parsed,
+          responsibleName: authUser?.name || parsed.responsibleName || DEFAULT_PROFILE.responsibleName,
+          email: authUser?.email || parsed.email || DEFAULT_PROFILE.email,
+        };
       }
     } catch {
       // fallback
     }
-    return DEFAULT_PROFILE;
+    return {
+      ...DEFAULT_PROFILE,
+      responsibleName: authUser?.name || DEFAULT_PROFILE.responsibleName,
+      email: authUser?.email || DEFAULT_PROFILE.email,
+    };
   });
 
   // Password State
@@ -133,15 +144,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  // Salvar tudo em uma ação unificada
-  const handleSaveAll = (e: React.FormEvent) => {
+  // Salvar tudo em uma ação unificada (incluindo troca real de senha no Supabase Auth)
+  const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
     // Validar senha caso tenha sido preenchida
     if (newPassword) {
-      if (newPassword.length < 4) {
-        setErrorMessage('A nova senha deve ter pelo menos 4 caracteres.');
+      if (newPassword.length < 6) {
+        setErrorMessage('A nova senha deve ter pelo menos 6 caracteres.');
         return;
       }
       if (newPassword !== confirmPassword) {
@@ -151,6 +162,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
 
     try {
+      if (newPassword && isSupabaseAuthConfigured) {
+        const sb = getSupabaseBrowserClient();
+        if (sb) {
+          const { error } = await sb.auth.updateUser({ password: newPassword });
+          if (error) {
+            setErrorMessage(`Erro ao atualizar senha no Supabase: ${error.message}`);
+            return;
+          }
+        }
+      }
+
       localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
       onUpdateUser({
         name: profile.responsibleName,

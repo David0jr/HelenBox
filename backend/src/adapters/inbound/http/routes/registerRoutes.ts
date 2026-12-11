@@ -124,6 +124,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
     return deps.productUseCases.listProducts(query);
   });
 
+  app.get('/api/products/catalog', { preHandler: requireAuth }, async () => {
+    const items = await deps.productUseCases.listAllCatalog();
+    return { items, total: items.length };
+  });
+
   app.get('/api/products/:id', { preHandler: requireAuth }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     return deps.productUseCases.getProductById(id);
@@ -204,6 +209,24 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
             floor_code: z.string().optional(),
             aisle_code: z.string().optional(),
           })
+          .optional(),
+        variants: z
+          .array(
+            z.object({
+              id: z.string().uuid(),
+              variant_sku: z.string().optional(),
+              aroma_flavor: z.string().nullable().optional(),
+              packaging_info: z.string().nullable().optional(),
+              stock_units: z.number().int().min(0).optional(),
+              boxes_count: z.number().int().min(0).optional(),
+              units_per_box: z.number().int().min(1).optional(),
+              is_mixed_box: z.boolean().optional(),
+              box_numbers: z.string().nullable().optional(),
+              warehouse_code: z.string().optional(),
+              floor_code: z.string().optional(),
+              aisle_code: z.string().optional(),
+            })
+          )
           .optional(),
         unit_barcodes: z.array(z.string()).optional(),
         box_barcodes: z.array(z.string()).optional(),

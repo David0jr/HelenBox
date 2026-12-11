@@ -166,6 +166,74 @@ export class SupabaseProductRepository implements IProductRepository {
     };
   }
 
+  async listAllCatalog(): Promise<ProductEntity[]> {
+    const fetchAllRows = async <T extends Record<string, unknown>>(
+      table: string,
+      orderCol: string
+    ): Promise<T[]> => {
+      const { count, error: countErr } = await this.db
+        .from(table)
+        .select('id', { count: 'exact', head: true });
+      if (countErr) throw new DomainError(countErr.message, 'DB_ERROR', 500);
+
+      const total = count || 0;
+      if (total === 0) return [];
+
+      const PAGE = 1000;
+      const promises: Array<Promise<T[]>> = [];
+      for (let from = 0; from < total; from += PAGE) {
+        const to = Math.min(total - 1, from + PAGE - 1);
+        promises.push(
+          Promise.resolve(
+            this.db
+              .from(table)
+              .select('*')
+              .order(orderCol, { ascending: true })
+              .range(from, to)
+          ).then(({ data, error }) => {
+            if (error) throw new DomainError(error.message, 'DB_ERROR', 500);
+            return (data || []) as T[];
+          })
+        );
+      }
+
+      const chunks = await Promise.all(promises);
+      return chunks.flat();
+    };
+
+    const [rawProducts, rawVariants, rawBarcodes] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>('products', 'name_pt'),
+      fetchAllRows<Record<string, unknown>>('product_variants', 'variant_sku'),
+      fetchAllRows<Record<string, unknown>>('product_barcodes', 'created_at'),
+    ]);
+
+    const variantsByProduct = new Map<string, Record<string, unknown>[]>();
+    for (const v of rawVariants) {
+      const pid = String(v.product_id);
+      const arr = variantsByProduct.get(pid);
+      if (arr) arr.push(v);
+      else variantsByProduct.set(pid, [v]);
+    }
+
+    const barcodesByProduct = new Map<string, ProductBarcodeEntity[]>();
+    for (const b of rawBarcodes) {
+      const pid = String(b.product_id);
+      const entity = b as unknown as ProductBarcodeEntity;
+      const arr = barcodesByProduct.get(pid);
+      if (arr) arr.push(entity);
+      else barcodesByProduct.set(pid, [entity]);
+    }
+
+    return rawProducts.map((p) => {
+      const pid = String(p.id);
+      return hydrateProductEntity(
+        p,
+        variantsByProduct.get(pid) || [],
+        barcodesByProduct.get(pid) || []
+      );
+    });
+  }
+
   async findById(id: string): Promise<ProductEntity | null> {
     const { data, error } = await this.db
       .from('products')
@@ -279,8 +347,15 @@ export class SupabaseProductRepository implements IProductRepository {
     const { error: pErr } = await this.db.from('products').update(prodUpdates).eq('id', id);
     if (pErr) throw new DomainError(pErr.message, 'DB_ERROR', 500);
 
-    if (input.variant) {
-      const { id: varId, ...varFields } = input.variant;
+    const variantsToUpdate =
+      input.variants && input.variants.length > 0
+        ? input.variants
+        : input.variant
+        ? [input.variant]
+        : [];
+
+    for (const varItem of variantsToUpdate) {
+      const { id: varId, ...varFields } = varItem;
       const { error: vErr } = await this.db
         .from('product_variants')
         .update({ ...varFields, updated_at: new Date().toISOString() })

@@ -15,6 +15,7 @@ import { BackButton } from '../shared/ui/BackButton';
 import { DatePeriodFilter, filterByPeriod, PeriodFilterMode } from '../shared/ui/DatePeriodFilter';
 import { PaginationBar } from '../shared/ui/PaginationBar';
 import { useViewport } from '../shared/hooks/useViewport';
+import { helenboxApi, isBackendApiEnabled } from '../shared/api/helenboxApi';
 
 interface MovementsPageProps {
   onGoBack?: () => void;
@@ -46,8 +47,26 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ onGoBack }) => {
   const [startDate, setStartDate] = useState('2026-10-01');
   const [endDate, setEndDate] = useState('2026-10-27');
 
-  const [movements] = useState<StockMovement[]>(INITIAL_MOVEMENTS);
-  const [salesVelocity] = useState<ProductSalesVelocity[]>(INITIAL_SALES_VELOCITY);
+  const [movements, setMovements] = useState<StockMovement[]>(() =>
+    isBackendApiEnabled() ? [] : INITIAL_MOVEMENTS
+  );
+  const [salesVelocity] = useState<ProductSalesVelocity[]>(() =>
+    isBackendApiEnabled() ? [] : INITIAL_SALES_VELOCITY
+  );
+
+  useEffect(() => {
+    if (!isBackendApiEnabled()) return;
+    let active = true;
+    helenboxApi
+      .listMovements({ page: 1, limit: 200 })
+      .then((res) => {
+        if (active) setMovements(res.items);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setCurrentPage(1);

@@ -575,14 +575,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setStorageShelves((prev) => prev.filter((s) => s.id !== shelfId));
   };
 
-  // Products Store: INITIAL_PRODUCTS + full Kyte catalog (3,040 items) + lightweight localStorage delta
+  // Products Store: Em modo conectado ao backend, carrega 100% do PostgreSQL (UUIDs reais e estoque real).
+  // Em modo local (sem VITE_API_URL), usa INITIAL_PRODUCTS + catálogo Kyte + delta localStorage.
   const [products, setProducts] = useState<(Product & { variants: ProductVariant[] })[]>(() => {
+    if (isBackendApiEnabled()) return [];
     const delta = readProductsDelta();
     const deletedSet = new Set(delta.deletedIds);
     return mergeCatalogWithKyte([...delta.added, ...INITIAL_PRODUCTS], [], deletedSet, delta.updatedById);
   });
 
   useEffect(() => {
+    if (isBackendApiEnabled()) return;
     let active = true;
     loadKyteCatalogProducts().then((kyteProducts) => {
       if (!active || kyteProducts.length === 0) return;
@@ -597,6 +600,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Invoices state with persistence
   const [invoices, setInvoices] = useState<SupplierInvoice[]>(() => {
+    if (isBackendApiEnabled()) return [];
     try {
       const saved = localStorage.getItem('helenbox_invoices_v4');
       if (saved) {
@@ -612,6 +616,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   useEffect(() => {
+    if (isBackendApiEnabled()) return;
     try {
       localStorage.setItem('helenbox_invoices_v4', JSON.stringify(invoices));
     } catch {
@@ -752,41 +757,70 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       location_summary: locSummary,
     };
 
+    const prevProd = products.find((p) => p.id === normalizedProd.id);
+
     setProducts((prev) => prev.map((p) => (p.id === normalizedProd.id ? normalizedProd : p)));
-    const delta = readProductsDelta();
-    delta.updatedById[normalizedProd.id] = normalizedProd;
-    writeProductsDelta(delta);
+    if (!isBackendApiEnabled()) {
+      const delta = readProductsDelta();
+      delta.updatedById[normalizedProd.id] = normalizedProd;
+      writeProductsDelta(delta);
+    }
 
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(normalizedProd.id)) {
       const unitCodes = firstVar ? getVariantUnitBarcodes(firstVar) : [];
       const boxCodes = firstVar ? getVariantBoxBarcodes(firstVar) : [];
+
+      // Envia todas as variações que foram modificadas (ou a primeira variação se nenhuma diferir)
+      const prevVarMap = new Map((prevProd?.variants || []).map((v) => [v.id, v]));
+      const changedVariants = normalizedProd.variants.filter((v) => {
+        if (!isUuidLike(v.id)) return false;
+        const old = prevVarMap.get(v.id);
+        if (!old) return true;
+        return (
+          old.variant_sku !== v.variant_sku ||
+          old.aroma_flavor !== v.aroma_flavor ||
+          old.packaging_info !== v.packaging_info ||
+          old.stock_units !== v.stock_units ||
+          old.boxes_count !== v.boxes_count ||
+          old.units_per_box !== v.units_per_box ||
+          Boolean(old.is_mixed_box) !== Boolean(v.is_mixed_box) ||
+          old.box_numbers !== v.box_numbers ||
+          old.warehouse_code !== v.warehouse_code ||
+          old.floor !== v.floor ||
+          old.aisle !== v.aisle
+        );
+      });
+
+      const variantsPayload = (changedVariants.length > 0 ? changedVariants : firstVar && isUuidLike(firstVar.id) ? [firstVar] : []).map(
+        (v) => ({
+          id: v.id,
+          variant_sku: v.variant_sku,
+          aroma_flavor: v.aroma_flavor || null,
+          packaging_info: v.packaging_info || null,
+          stock_units: v.stock_units,
+          boxes_count: v.boxes_count,
+          units_per_box: v.units_per_box,
+          is_mixed_box: Boolean(v.is_mixed_box),
+          box_numbers: v.box_numbers || null,
+          warehouse_code: v.warehouse_code,
+          floor_code: v.floor || 'P1',
+          aisle_code: v.aisle || 'A',
+        })
+      );
+
       helenboxApi
         .updateProduct(normalizedProd.id, {
           name_pt: normalizedProd.name_pt,
           supplier_code: normalizedProd.supplier_code,
           category: normalizedProd.category,
-          variant:
-            firstVar && isUuidLike(firstVar.id)
-              ? {
-                  id: firstVar.id,
-                  variant_sku: firstVar.variant_sku,
-                  aroma_flavor: firstVar.aroma_flavor || null,
-                  packaging_info: firstVar.packaging_info || null,
-                  stock_units: firstVar.stock_units,
-                  boxes_count: firstVar.boxes_count,
-                  units_per_box: firstVar.units_per_box,
-                  is_mixed_box: Boolean(firstVar.is_mixed_box),
-                  box_numbers: firstVar.box_numbers || null,
-                  warehouse_code: firstVar.warehouse_code,
-                  floor_code: firstVar.floor || 'P1',
-                  aisle_code: firstVar.aisle || 'A',
-                }
-              : undefined,
+          variants: variantsPayload.length > 0 ? variantsPayload : undefined,
           unit_barcodes: unitCodes,
           box_barcodes: boxCodes,
           apply_barcodes_to_all: normalizedProd.variants.length > 1,
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error('Erro ao salvar produto no banco:', err);
+        });
     }
 
     setLogs((prev) => [
@@ -1447,6 +1481,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const ACTIVE_PICKING_KEY = 'helenbox_active_picking_order_v1';
 
   const [orders, setOrders] = useState<Order[]>(() => {
+    if (isBackendApiEnabled()) return [];
     try {
       const saved = localStorage.getItem(ORDERS_STORAGE_KEY);
       if (saved) {
@@ -1462,6 +1497,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   useEffect(() => {
+    if (isBackendApiEnabled()) return;
     try {
       localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
     } catch {
@@ -1470,6 +1506,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [orders]);
 
   const [activePickingOrderId, setActivePickingOrderId] = useState<string | null>(() => {
+    if (isBackendApiEnabled()) return null;
     try {
       const saved = localStorage.getItem(ACTIVE_PICKING_KEY);
       return saved || null;
@@ -1479,6 +1516,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   useEffect(() => {
+    if (isBackendApiEnabled()) return;
     try {
       if (activePickingOrderId) {
         localStorage.setItem(ACTIVE_PICKING_KEY, activePickingOrderId);
@@ -1489,8 +1527,12 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // ignore
     }
   }, [activePickingOrderId]);
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(INITIAL_TEAM_MEMBERS);
-  const [logs, setLogs] = useState<ActionAuditLog[]>(INITIAL_LOGS);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() =>
+    isBackendApiEnabled() ? [] : INITIAL_TEAM_MEMBERS
+  );
+  const [logs, setLogs] = useState<ActionAuditLog[]>(() =>
+    isBackendApiEnabled() ? [] : INITIAL_LOGS
+  );
 
   // Relocate Modal State
   const [relocateTarget, setRelocateTarget] = useState<{
@@ -1637,12 +1679,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       backendConnectedRef.current = true;
       setBackendStatus('CONNECTED');
 
-      const [structureRes, ordersRes, activeOrderRes, logsRes, productsRes] = await Promise.allSettled([
+      // Aguarda login real do Supabase Auth antes de consultar rotas protegidas
+      if (!user) {
+        return true;
+      }
+
+      const [structureRes, ordersRes, activeOrderRes, logsRes, catalogRes] = await Promise.allSettled([
         helenboxApi.getWarehouseStructure(),
         helenboxApi.listOrders(),
         helenboxApi.getMyActiveOrder(),
         helenboxApi.listAuditLogs({ page: 1, limit: 100 }),
-        helenboxApi.listProducts({ page: 1, limit: 100 }),
+        helenboxApi.listAllCatalog(),
       ]);
 
       if (structureRes.status === 'fulfilled') {
@@ -1651,45 +1698,42 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setWarehouses(whs);
           setCurrentWarehouse((prev) => whs.find((w) => w.code === prev.code) || whs[0]);
         }
-        if (fls.length > 0) setStorageFloors(fls);
-        if (ais.length > 0) setStorageAisles(ais);
+        setStorageFloors(fls);
+        setStorageAisles(ais);
       }
 
-      if (ordersRes.status === 'fulfilled' && ordersRes.value.length > 0) {
+      if (ordersRes.status === 'fulfilled') {
         setOrders(ordersRes.value);
       }
 
-      if (activeOrderRes.status === 'fulfilled' && activeOrderRes.value.activeOrder) {
-        setActivePickingOrderId(activeOrderRes.value.activeOrder.id);
+      if (activeOrderRes.status === 'fulfilled') {
+        setActivePickingOrderId(activeOrderRes.value.activeOrder?.id || null);
       }
 
-      if (logsRes.status === 'fulfilled' && logsRes.value.items.length > 0) {
+      if (logsRes.status === 'fulfilled') {
         setLogs(logsRes.value.items);
       }
 
-      if (productsRes.status === 'fulfilled' && productsRes.value.items.length > 0) {
-        const backendItems = productsRes.value.items;
-        setProducts((prev) => {
-          const bySupplier = new Map<string, Product & { variants: ProductVariant[] }>();
-          for (const bp of backendItems) {
-            bySupplier.set(bp.supplier_code.trim().toUpperCase(), bp);
-          }
-          const matchedKeys = new Set<string>();
-          const merged = prev.map((localProd) => {
-            const key = localProd.supplier_code.trim().toUpperCase();
-            const match = bySupplier.get(key);
-            if (match) {
-              matchedKeys.add(key);
-              return match;
-            }
-            return localProd;
-          });
-          const extraFromBackend = backendItems.filter(
-            (bp) => !matchedKeys.has(bp.supplier_code.trim().toUpperCase())
-          );
-          return [...extraFromBackend, ...merged];
-        });
+      if (catalogRes.status === 'fulfilled') {
+        setProducts(catalogRes.value.items);
       }
+
+      setTeamMembers((prev) => {
+        if (prev.some((m) => m.id === user.id)) return prev;
+        return [
+          {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            active: true,
+            email_verified: true,
+            last_login: 'Agora',
+            permissions: {},
+          },
+          ...prev,
+        ];
+      });
 
       return true;
     } catch {
@@ -1699,7 +1743,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } finally {
       setIsSyncingBackend(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     if (!isBackendApiEnabled()) return;
