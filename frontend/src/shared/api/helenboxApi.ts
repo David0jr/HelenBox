@@ -10,6 +10,7 @@ import type {
   Warehouse,
 } from '../types';
 import { getAccessToken } from './supabaseBrowserClient';
+import { getVariantBoxBarcodes, getVariantUnitBarcodes } from '../lib/barcodeLookup';
 
 const RAW_API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
@@ -220,6 +221,25 @@ export const helenboxApi = {
   },
 
   createProduct: async (product: Product & { variants: ProductVariant[] }) => {
+    const barcodes: Array<{ barcode: string; kind: 'UNIT' | 'BOX'; multiplier: number }> = [];
+    const seenBc = new Set<string>();
+    for (const v of product.variants) {
+      for (const code of getVariantUnitBarcodes(v)) {
+        const key = `UNIT:${code.toLowerCase()}`;
+        if (!seenBc.has(key)) {
+          seenBc.add(key);
+          barcodes.push({ barcode: code, kind: 'UNIT', multiplier: 1 });
+        }
+      }
+      for (const code of getVariantBoxBarcodes(v)) {
+        const key = `BOX:${code.toLowerCase()}`;
+        if (!seenBc.has(key)) {
+          seenBc.add(key);
+          barcodes.push({ barcode: code, kind: 'BOX', multiplier: Math.max(2, v.units_per_box || 12) });
+        }
+      }
+    }
+
     const body = {
       sku_helenbox: product.sku_helenbox,
       supplier_code: product.supplier_code,
@@ -250,6 +270,7 @@ export const helenboxApi = {
         aisle_code: v.aisle || 'A',
         image_url: v.image_url || null,
       })),
+      ...(barcodes.length > 0 ? { barcodes } : {}),
     };
     const res = await apiRequest<Record<string, unknown>>('/api/products', {
       method: 'POST',

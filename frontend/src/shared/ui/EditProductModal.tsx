@@ -161,6 +161,29 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   const activeVariant =
     form.product.variants.find((v) => v.id === form.variant_id) || form.product.variants[0];
   const thumbUrl = activeVariant?.image_url || form.product.image_url;
+  const isPacoteMode = form.packaging_info.toLowerCase().includes('pacote');
+  const packSingular = isPacoteMode ? 'Pacote' : 'Caixa';
+  const packPlural = isPacoteMode ? 'Pacotes' : 'Caixas';
+
+  const handleSwitchPackMode = (mode: 'CAIXA' | 'PACOTE') => {
+    const qty = form.units_per_box || '12';
+    const currentInfo = form.packaging_info.trim();
+    let nextInfo = currentInfo;
+    if (mode === 'PACOTE') {
+      nextInfo = /caixa/i.test(currentInfo)
+        ? currentInfo.replace(/caixas?/gi, 'Pacote')
+        : currentInfo.toLowerCase().includes('pacote')
+        ? currentInfo
+        : `Pacote c/ ${qty}`;
+    } else {
+      nextInfo = /pacotes?/i.test(currentInfo)
+        ? currentInfo.replace(/pacotes?/gi, 'Caixa')
+        : currentInfo.toLowerCase().includes('caixa')
+        ? currentInfo
+        : `Caixa c/ ${qty}`;
+    }
+    onChange({ ...form, packaging_info: nextInfo });
+  };
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -525,7 +548,9 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               </div>
 
               <div>
-                <label style={labelStyle}>EAN Caixinha ({form.units_per_box || '12'} un)</label>
+                <label style={labelStyle}>
+                  EAN {packSingular} ({form.units_per_box || '12'} un)
+                </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <input
                     type="text"
@@ -575,7 +600,44 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
 
           {/* Section 3: Estoque (separate card on mobile, unified with Endereçamento on desktop) */}
           <div style={sectionCardStyle}>
-            <h3 style={sectionTitleStyle}>{isMobile ? 'Estoque' : 'Estoque e Endereçamento'}</h3>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <h3 style={sectionTitleStyle}>{isMobile ? 'Estoque' : 'Estoque e Endereçamento'}</h3>
+
+              <div
+                style={{
+                  display: 'inline-flex',
+                  padding: '2px',
+                  borderRadius: '9px',
+                  background: '#F3F4F6',
+                  border: '1px solid #E5E7EB',
+                  gap: '2px',
+                }}
+              >
+                {(['CAIXA', 'PACOTE'] as const).map((mode) => {
+                  const active = mode === 'PACOTE' ? isPacoteMode : !isPacoteMode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => handleSwitchPackMode(mode)}
+                      style={{
+                        height: '26px',
+                        padding: '0 10px',
+                        borderRadius: '7px',
+                        border: 'none',
+                        background: active ? 'var(--helen-black)' : 'transparent',
+                        color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {mode === 'CAIXA' ? 'Caixa' : 'Pacote'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))', gap: '10px' }}>
               <div>
@@ -590,7 +652,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               </div>
 
               <div>
-                <label style={labelStyle}>Caixas</label>
+                <label style={labelStyle}>{packPlural}</label>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -601,7 +663,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               </div>
 
               <div>
-                <label style={labelStyle}>Unid. / Caixa</label>
+                <label style={labelStyle}>Unid. / {packSingular}</label>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -612,7 +674,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               </div>
 
               <div>
-                <label style={labelStyle}>Nº das Caixas</label>
+                <label style={labelStyle}>Nº {isPacoteMode ? 'dos Pacotes' : 'das Caixas'}</label>
                 <input
                   type="text"
                   placeholder="—"

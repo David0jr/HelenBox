@@ -1,48 +1,124 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Package,
-  Barcode,
-  MapPin,
-  Box,
+  Camera,
   Check,
-  Upload,
-  Image as ImageIcon,
-  Trash2,
-  Hash,
-  Calendar,
+  ChevronDown,
   FileSpreadsheet,
+  Image as ImageIcon,
+  Plus,
+  Search,
   Sparkles,
-  ArrowRight,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useApp } from '../app/context/AppContext';
 import { BackButton } from '../shared/ui/BackButton';
+import { CameraBarcodeScannerModal } from '../shared/ui/CameraBarcodeScannerModal';
 import type { Product, ProductVariant, ProductUom, InvoiceItem } from '../shared/types';
 import { useViewport } from '../shared/hooks/useViewport';
+
+type PackMode = 'CAIXA' | 'PACOTE';
+
+const UNIT_LABEL_OPTIONS = ['Peça', 'Frasco', 'Pote', 'Pacote', 'Dúzia', 'Kit', 'Cartela'];
 
 function inferCategoryFromProductName(namePt: string): string {
   const n = namePt.toLowerCase();
   if (n.includes('esmalte') && !n.includes('expositor') && !n.includes('lenço') && !n.includes('algodão')) {
-    return 'Esmalte';
+    return 'Esmaltes em Gel';
   }
-  if (n.includes('lixa') || n.includes('broca')) return 'Lixas & Brocas';
+  if (n.includes('lixa') || n.includes('broca')) return 'Lixas e Brocas';
   if (n.includes('molde') || n.includes('tip') || n.includes('unha') || n.includes('cartela')) {
-    return 'Moldes & Tips';
+    return 'Tips e Moldes';
   }
   if (n.includes('lâmpada') || n.includes('lampada') || n.includes('cabine') || n.includes('ventilador')) {
-    return 'Cabines & Equipamentos';
+    return 'Cabines e Equipamentos';
   }
-  if (n.includes('perfume') || n.includes('óleo') || n.includes('oleo') || n.includes('gel')) {
-    return 'Líquidos & Cuidados';
-  }
-  return 'Acessórios & Preparadores';
+  if (n.includes('cílio') || n.includes('cilio') || n.includes('lash')) return 'Cílios';
+  if (n.includes('gel')) return 'Géis';
+  return 'Acessórios';
 }
+
+function parseBarcodeList(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\n,;]+/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+interface MonochromeToggleProps {
+  checked: boolean;
+  onToggle: (next: boolean) => void;
+  label: string;
+}
+
+const MonochromeToggle: React.FC<MonochromeToggleProps> = ({ checked, onToggle, label }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onToggle(!checked)}
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '10px',
+      border: 'none',
+      background: 'transparent',
+      padding: '4px 0',
+      cursor: 'pointer',
+      textAlign: 'left',
+    }}
+  >
+    <span
+      style={{
+        width: '38px',
+        height: '22px',
+        borderRadius: '9999px',
+        background: checked ? 'var(--helen-black)' : '#D1D5DB',
+        padding: '2px',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: checked ? 'flex-end' : 'flex-start',
+        transition: 'background 0.16s ease',
+        flexShrink: 0,
+      }}
+    >
+      <span
+        style={{
+          width: '18px',
+          height: '18px',
+          borderRadius: '9999px',
+          background: '#FFFFFF',
+          boxShadow: '0 1px 2px rgba(0,0,0,0.18)',
+        }}
+      />
+    </span>
+    <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)', lineHeight: 1.35 }}>
+      {label}
+    </span>
+  </button>
+);
 
 export const NewProductPage: React.FC = () => {
   const navigate = useNavigate();
-  const { isMobile } = useViewport();
-  const { addProduct, pendingInvoiceItems, setPendingInvoiceItems, warehouses, storageFloors } = useApp();
+  const { isMobile, isTablet } = useViewport();
+  const isCompact = isMobile || isTablet;
+  const {
+    products,
+    addProduct,
+    pendingInvoiceItems,
+    setPendingInvoiceItems,
+    warehouses,
+    storageFloors,
+    storageAisles,
+  } = useApp();
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const categoryBoxRef = useRef<HTMLDivElement>(null);
 
   const [selectedQueueIdx, setSelectedQueueIdx] = useState(0);
   const cameFromInvoiceRef = useRef(pendingInvoiceItems.length > 0);
@@ -53,46 +129,171 @@ export const NewProductPage: React.FC = () => {
   const activeInvoiceItem: InvoiceItem | undefined =
     pendingInvoiceItems[Math.min(selectedQueueIdx, Math.max(0, pendingInvoiceItems.length - 1))];
 
-  // 1. Dados do Produto
+  // Todas as categorias reais já cadastradas no catálogo (ordenadas + contagem)
+  const registeredCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of products) {
+      const cat = (p.category || '').trim();
+      if (!cat) continue;
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [products]);
+
+  // 1. Identificação
   const [category, setCategory] = useState('');
+  const [categorySearch, setCategorySearch] = useState('');
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const [namePt, setNamePt] = useState('');
-  const [description, setDescription] = useState('');
+  const [supplierCode, setSupplierCode] = useState('');
+  const [skuHelenbox, setSkuHelenbox] = useState('');
+  const [shortDesc, setShortDesc] = useState('');
   const [colorCode, setColorCode] = useState('');
-  const [pieceType, setPieceType] = useState('');
+  const [unitLabel, setUnitLabel] = useState('Peça');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
 
-  // Verifica se categoria é esmalte (para exibir campo de cor)
-  const isEsmalte = category.trim().toLowerCase().includes('esmalte');
+  // 2. Códigos de Barras N:M
+  const [unitBarcodeInput, setUnitBarcodeInput] = useState('');
+  const [packBarcodeInput, setPackBarcodeInput] = useState('');
+  const [activeScanTarget, setActiveScanTarget] = useState<'UNIT' | 'PACK' | null>(null);
 
-  // 2. Caixa Master & Embalagens
-  const [masterBoxQty, setMasterBoxQty] = useState<string>(''); // Peças por Cx Master
-  const [masterBoxesCount, setMasterBoxesCount] = useState<string>(''); // Qtd de Caixas Master
-  const [boxQty, setBoxQty] = useState<string>('');
-  const [packageQty, setPackageQty] = useState<string>('');
-  const [sellByUnit, setSellByUnit] = useState<boolean>(true);
-  const [boxNumbers, setBoxNumbers] = useState<string>('');
-  const [isMixedBox, setIsMixedBox] = useState<boolean>(false);
+  // 3. Embalagem & Estoque (Caixa OU Pacote)
+  const [packMode, setPackMode] = useState<PackMode>('CAIXA');
+  const [packCount, setPackCount] = useState('0');
+  const [unitsPerPack, setUnitsPerPack] = useState('12');
+  const [stockUnits, setStockUnits] = useState('0');
+  const [stockManuallyEdited, setStockManuallyEdited] = useState(false);
+  const [boxNumbers, setBoxNumbers] = useState('');
+  const [isMixedBox, setIsMixedBox] = useState(false);
   const [invoiceExactPieces, setInvoiceExactPieces] = useState<number | null>(null);
 
-  // 3. Validade & Lote
-  const [hasExpiry, setHasExpiry] = useState<boolean>(false);
-  const [expiryDate, setExpiryDate] = useState<string>('');
-  const [lotNumber, setLotNumber] = useState<string>('');
+  // 4. Validade & Lote (opcional)
+  const [hasExpiry, setHasExpiry] = useState(false);
+  const [expiryDate, setExpiryDate] = useState('');
+  const [lotNumber, setLotNumber] = useState('');
 
-  // 4. SKUs
-  const [chineseSku, setChineseSku] = useState('');
-  const [newSku, setNewSku] = useState('');
+  // 5. Localização Física (Galpão -> Piso -> Rua)
+  const [warehouseCode, setWarehouseCode] = useState(() => warehouses[0]?.code || 'DEP1');
+  const [floorCode, setFloorCode] = useState('P1');
+  const [aisleCode, setAisleCode] = useState('A');
 
-  // 5. Local onde vai ficar (Galpão → Piso → Rua)
-  const [warehouse, setWarehouse] = useState('DEP1');
-  const [floor, setFloor] = useState('P1');
-  const [aisle, setAisle] = useState('A');
-
-  // UI state
+  // UI feedback
+  const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Preencher automaticamente o formulário quando vier um produto novo da planilha de Invoice
+  const isEsmalte = category.trim().toLowerCase().includes('esmalte');
+  const packSingular = packMode === 'PACOTE' ? 'Pacote' : 'Caixa';
+  const packPlural = packMode === 'PACOTE' ? 'Pacotes' : 'Caixas';
+
+  // Fechar dropdown de categorias ao clicar fora ou apertar Escape
+  useEffect(() => {
+    if (!isCategoryMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (categoryBoxRef.current && !categoryBoxRef.current.contains(e.target as Node)) {
+        setIsCategoryMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCategoryMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isCategoryMenuOpen]);
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return registeredCategories;
+    return registeredCategories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [registeredCategories, categorySearch]);
+
+  const hasExactCategoryMatch = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return true;
+    return registeredCategories.some((c) => c.name.toLowerCase() === q);
+  }, [registeredCategories, categorySearch]);
+
+  // Pisos e ruas disponíveis conforme galpão/piso
+  const availableFloors = useMemo(() => {
+    const list = storageFloors.filter((f) => f.warehouse_code === warehouseCode);
+    return list.length > 0
+      ? list
+      : [{ id: 'fallback-p1', warehouse_code: warehouseCode, code: 'P1', name: 'Piso 1' }];
+  }, [storageFloors, warehouseCode]);
+
+  const availableAisles = useMemo(() => {
+    const list = storageAisles.filter(
+      (a) => a.warehouse_code === warehouseCode && (a.floor_code || 'P1') === floorCode
+    );
+    return list.length > 0
+      ? list
+      : [
+          {
+            id: 'fallback-a',
+            warehouse_code: warehouseCode,
+            floor_code: floorCode,
+            code: 'A',
+            name: 'Rua A',
+            description: '',
+          },
+        ];
+  }, [storageAisles, warehouseCode, floorCode]);
+
+  const handleSelectWarehouse = (whCode: string) => {
+    setWarehouseCode(whCode);
+    const nextFloors = storageFloors.filter((f) => f.warehouse_code === whCode);
+    const nextFloor = nextFloors[0]?.code || 'P1';
+    setFloorCode(nextFloor);
+    const nextAisles = storageAisles.filter(
+      (a) => a.warehouse_code === whCode && (a.floor_code || 'P1') === nextFloor
+    );
+    setAisleCode(nextAisles[0]?.code || 'A');
+  };
+
+  const handleSelectFloor = (flCode: string) => {
+    setFloorCode(flCode);
+    const nextAisles = storageAisles.filter(
+      (a) => a.warehouse_code === warehouseCode && (a.floor_code || 'P1') === flCode
+    );
+    setAisleCode(nextAisles[0]?.code || 'A');
+  };
+
+  // Auto-calcula estoque em peças quando operador edita Qtd Caixas/Pacotes ou Unid./Caixa/Pacote
+  const handlePackCountChange = (val: string) => {
+    setPackCount(val);
+    setInvoiceExactPieces(null);
+    if (!stockManuallyEdited) {
+      const count = Math.max(0, parseInt(val, 10) || 0);
+      const perPack = Math.max(1, parseInt(unitsPerPack, 10) || 1);
+      setStockUnits(String(count * perPack));
+    }
+  };
+
+  const handleUnitsPerPackChange = (val: string) => {
+    setUnitsPerPack(val);
+    setInvoiceExactPieces(null);
+    if (!stockManuallyEdited) {
+      const count = Math.max(0, parseInt(packCount, 10) || 0);
+      const perPack = Math.max(1, parseInt(val, 10) || 1);
+      if (count > 0) setStockUnits(String(count * perPack));
+    }
+  };
+
+  const handleStockUnitsChange = (val: string) => {
+    setStockUnits(val);
+    setStockManuallyEdited(true);
+    setInvoiceExactPieces(null);
+  };
+
+  // Preencher automaticamente quando vier da fila de Invoice
   useEffect(() => {
     if (!activeInvoiceItem) return;
     cameFromInvoiceRef.current = true;
@@ -103,204 +304,192 @@ export const NewProductPage: React.FC = () => {
     const inferredCat = inferCategoryFromProductName(activeInvoiceItem.translated_name_pt);
     setCategory(inferredCat);
     setNamePt(activeInvoiceItem.translated_name_pt);
-    setDescription(
-      [activeInvoiceItem.description_pt, activeInvoiceItem.packaging_info].filter(Boolean).join(' • ')
-    );
-    setPieceType(activeInvoiceItem.unit_label || 'Peça');
+    setShortDesc(activeInvoiceItem.description_pt || '');
+    setUnitLabel(activeInvoiceItem.unit_label || 'Peça');
     setImagePreview(activeInvoiceItem.image_url || null);
+
+    const isPct =
+      (activeInvoiceItem.packaging_info || '').toLowerCase().includes('pacote') ||
+      (activeInvoiceItem.unit_label || '').toLowerCase().includes('pacote');
+    setPackMode(isPct ? 'PACOTE' : 'CAIXA');
 
     const perBox =
       activeInvoiceItem.units_per_box ||
       (activeInvoiceItem.master_boxes && activeInvoiceItem.master_boxes > 0
         ? Math.round(activeInvoiceItem.quantity_pcs / activeInvoiceItem.master_boxes)
-        : activeInvoiceItem.quantity_pcs);
+        : 12);
 
-    setMasterBoxQty(perBox ? String(perBox) : '');
-    setMasterBoxesCount(
+    setUnitsPerPack(String(Math.max(1, perBox || 12)));
+    setPackCount(
       activeInvoiceItem.master_boxes !== undefined ? String(activeInvoiceItem.master_boxes) : '1'
     );
-    setBoxQty(
-      activeInvoiceItem.unit_label?.toLowerCase().includes('dúzia') ||
-        activeInvoiceItem.unit_label?.toLowerCase().includes('duzia')
-        ? '12'
-        : ''
-    );
-    setPackageQty('');
-    setChineseSku(activeInvoiceItem.supplier_code);
-    setNewSku(activeInvoiceItem.supplier_code);
+    setStockUnits(String(activeInvoiceItem.quantity_pcs || 0));
+    setStockManuallyEdited(true);
+    setSupplierCode(activeInvoiceItem.supplier_code);
+    setSkuHelenbox(activeInvoiceItem.supplier_code);
     setBoxNumbers(activeInvoiceItem.box_numbers || '');
     setIsMixedBox(Boolean(activeInvoiceItem.is_mixed_box));
     setInvoiceExactPieces(activeInvoiceItem.quantity_pcs);
   }, [activeInvoiceItem?.id, activeInvoiceItem?.supplier_code]);
 
-  // Upload de Imagem real do computador
+  // Upload e compressão leve de foto do produto (galeria ou câmera)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setImagePreview(event.target?.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
+      e.target.value = '';
+      return;
     }
+    setErrorMsg('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxSide = 512;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setImagePreview(canvas.toDataURL('image/jpeg', 0.85));
+        } catch {
+          if (typeof reader.result === 'string') setImagePreview(reader.result);
+        }
+      };
+      if (typeof reader.result === 'string') img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleRemoveImage = () => {
     setImagePreview(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Cálculo visual amigável de caixinhas se ambos forem preenchidos
-  const boxCalculationHint = () => {
-    const total = parseFloat(masterBoxQty);
-    const perBox = parseFloat(boxQty);
-    if (total > 0 && perBox > 0) {
-      const boxes = Math.floor(total / perBox);
-      const rest = total % perBox;
-      return `${boxes} boxes por caixa master${rest > 0 ? ` (+ ${rest} un avulsas)` : ''}`;
-    }
-    return null;
-  };
-
-  // Cálculo automático do total de peças
-  const totalCalculationSummary = () => {
-    const piecesPerBox = parseFloat(masterBoxQty) || 0;
-    const countBoxes = parseFloat(masterBoxesCount) || 0;
-
-    if (invoiceExactPieces && invoiceExactPieces > 0) {
-      return `${invoiceExactPieces.toLocaleString('pt-BR')} peças da planilha (${countBoxes} cx próprias${
-        isMixedBox ? ' + 1 mista' : ''
-      })`;
-    }
-
-    if (piecesPerBox > 0 && countBoxes > 0) {
-      const totalPieces = piecesPerBox * countBoxes;
-      let text = `${countBoxes} cx master × ${piecesPerBox.toLocaleString('pt-BR')} un = ${totalPieces.toLocaleString('pt-BR')} peças no total`;
-
-      const bQty = parseFloat(boxQty) || 0;
-      if (bQty > 0) {
-        const totalBoxes = Math.floor(totalPieces / bQty);
-        text += ` • (${totalBoxes.toLocaleString('pt-BR')} boxes no total)`;
+  const handleCameraDetected = (code: string) => {
+    const clean = code.trim();
+    if (!clean) return;
+    if (activeScanTarget === 'UNIT') {
+      const list = parseBarcodeList(unitBarcodeInput);
+      if (!list.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+        setUnitBarcodeInput([...list, clean].join(', '));
       }
-
-      return text;
+    } else if (activeScanTarget === 'PACK') {
+      const list = parseBarcodeList(packBarcodeInput);
+      if (!list.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+        setPackBarcodeInput([...list, clean].join(', '));
+      }
     }
-    return null;
+    setActiveScanTarget(null);
   };
 
   const buildProductObjectFromFields = (): Product & { variants: ProductVariant[] } => {
     const productId = `prod-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const finalSku = newSku.trim() || chineseSku.trim() || `HB-PRD-${Date.now().toString().slice(-5)}`;
-    const finalName = namePt.trim() || 'Produto sem nome';
+    const cleanSupplier = supplierCode.trim().toUpperCase();
+    const cleanSku = skuHelenbox.trim().toUpperCase() || cleanSupplier || `HB-${Date.now().toString().slice(-5)}`;
+    const finalName = namePt.trim();
     const finalCategory = category.trim() || 'Diversos';
 
-    const piecesPerBox = parseFloat(masterBoxQty) || 0;
-    const countBoxes = parseFloat(masterBoxesCount) || 0;
-    const calculatedUnits = piecesPerBox > 0 && countBoxes > 0 ? piecesPerBox * countBoxes : piecesPerBox;
+    const countPacks = Math.max(0, parseInt(packCount, 10) || 0);
+    const perPack = Math.max(1, parseInt(unitsPerPack, 10) || 12);
     const totalUnits =
-      invoiceExactPieces && invoiceExactPieces > 0 ? invoiceExactPieces : calculatedUnits;
+      invoiceExactPieces && invoiceExactPieces > 0
+        ? invoiceExactPieces
+        : Math.max(0, parseInt(stockUnits, 10) || 0);
 
-    const uoms: ProductUom[] = [];
+    const unitBarcodes = parseBarcodeList(unitBarcodeInput);
+    const packBarcodes = parseBarcodeList(packBarcodeInput);
 
-    if (sellByUnit) {
-      uoms.push({
+    const packInfoText = `${packSingular} c/ ${perPack}${shortDesc.trim() ? ` · ${shortDesc.trim()}` : ''}`;
+
+    const uoms: ProductUom[] = [
+      {
         id: `uom-${productId}-un`,
-        variant_id: `var-${finalSku}`,
+        variant_id: `var-${cleanSku}`,
         uom_type: 'UN',
-        description: pieceType.trim() ? `${pieceType.trim()} Individual` : 'Unidade Avulsa',
+        description: `${unitLabel} Individual`,
         multiplier: 1,
-        barcode: `UN-${finalSku}`,
+        barcode: unitBarcodes[0] || `UN-${cleanSku}`,
         is_default_sale: true,
-      });
-    }
-
-    if (boxQty.trim() && parseFloat(boxQty) > 0) {
-      const bQty = parseFloat(boxQty);
-      uoms.push({
-        id: `uom-${productId}-box`,
-        variant_id: `var-${finalSku}`,
-        uom_type: bQty === 12 ? 'DZ' : 'CX',
-        description: `Box / Caixinha (${bQty} un)`,
-        multiplier: bQty,
-        barcode: `BOX-${finalSku}`,
+      },
+      {
+        id: `uom-${productId}-pack`,
+        variant_id: `var-${cleanSku}`,
+        uom_type: packMode === 'PACOTE' ? 'PCT' : perPack === 12 ? 'DZ' : 'CX',
+        description: `${packSingular} (${perPack} un)`,
+        multiplier: perPack,
+        barcode: packBarcodes[0] || `${packMode === 'PACOTE' ? 'PCT' : 'CX'}-${cleanSku}`,
         is_default_sale: false,
-      });
-    }
-
-    if (packageQty.trim() && parseFloat(packageQty) > 0) {
-      const pQty = parseFloat(packageQty);
-      uoms.push({
-        id: `uom-${productId}-pct`,
-        variant_id: `var-${finalSku}`,
-        uom_type: 'PCT',
-        description: `Pacote (${pQty} un)`,
-        multiplier: pQty,
-        barcode: `PCT-${finalSku}`,
-        is_default_sale: false,
-      });
-    }
-
-    if (piecesPerBox > 0) {
-      uoms.push({
-        id: `uom-${productId}-cxm`,
-        variant_id: `var-${finalSku}`,
-        uom_type: 'CXM',
-        description: `Caixa Fechada (${piecesPerBox} un)`,
-        multiplier: piecesPerBox,
-        barcode: `CXM-${finalSku}`,
-        is_default_sale: false,
-      });
-    }
+      },
+    ];
 
     const variants: ProductVariant[] = [
       {
-        id: `var-${finalSku}`,
+        id: `var-${cleanSku}`,
         product_id: productId,
-        variant_sku: finalSku,
-        aroma_flavor: description.trim() || finalName,
+        variant_sku: cleanSku,
+        aroma_flavor: shortDesc.trim() || undefined,
         color_code: isEsmalte && colorCode.trim() ? colorCode.trim() : undefined,
         color_name: isEsmalte && colorCode.trim() ? `Cor ${colorCode.trim()}` : undefined,
-        volume: pieceType.trim() || 'Peça',
-        packaging_info:
-          activeInvoiceItem?.packaging_info ||
-          `Cx Master: ${piecesPerBox || '0'} un (${countBoxes} cx) • Box: ${boxQty || '-'} • Pct: ${packageQty || '-'}`,
-        unit_label: pieceType.trim() || 'Peça',
+        volume: unitLabel || 'Peça',
+        packaging_info: packInfoText,
+        unit_label: unitLabel || 'Peça',
         qty_original: activeInvoiceItem?.qty_original ?? totalUnits,
-        units_per_box: piecesPerBox || undefined,
-        boxes_count: countBoxes,
-        is_mixed_box: isMixedBox,
+        units_per_box: perPack,
+        boxes_count: countPacks,
+        is_mixed_box: packMode === 'CAIXA' ? isMixedBox : false,
         box_numbers: boxNumbers.trim() || undefined,
         stock_units: totalUnits,
-        warehouse_code: warehouse,
-        floor,
-        aisle,
-        image_url: imagePreview || '/products/CMJD-001PK.jpg',
+        warehouse_code: warehouseCode,
+        floor: floorCode,
+        aisle: aisleCode,
+        image_url: imagePreview || undefined,
+        factory_barcode: unitBarcodes[0],
+        extra_unit_barcodes: unitBarcodes.length > 1 ? unitBarcodes.slice(1) : undefined,
+        box_barcode: packBarcodes[0],
+        extra_box_barcodes: packBarcodes.length > 1 ? packBarcodes.slice(1) : undefined,
         uoms,
       },
     ];
 
     return {
       id: productId,
-      sku_helenbox: finalSku,
-      supplier_code: chineseSku.trim() || finalSku,
+      sku_helenbox: cleanSku,
+      supplier_code: cleanSupplier || cleanSku,
       name_pt: finalName,
       brand: 'Helen Color',
       category: finalCategory,
       has_expiry: hasExpiry,
-      image_url: imagePreview || '/products/CMJD-001PK.jpg',
+      image_url: imagePreview || undefined,
       variants_count: 1,
       total_stock_units: totalUnits,
-      location_summary: `${warehouse} · ${floor} · Rua ${aisle}`,
+      location_summary: `${warehouseCode} · ${floorCode} · Rua ${aisleCode}`,
       created_at: new Date().toLocaleDateString('pt-BR'),
       variants,
     };
   };
 
-  // Salvar Produto Atual (e avançar para o próximo da fila da Invoice, se houver)
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+
+    if (!namePt.trim()) {
+      setErrorMsg('Informe o nome do produto.');
+      return;
+    }
+    if (!category.trim()) {
+      setErrorMsg('Selecione ou informe uma categoria.');
+      return;
+    }
+    if (!supplierCode.trim() && !skuHelenbox.trim()) {
+      setErrorMsg('Informe o código / SKU do produto.');
+      return;
+    }
 
     const remainingBeforeSave = pendingInvoiceItems.length;
     const newProduct = buildProductObjectFromFields();
@@ -311,9 +500,9 @@ export const NewProductPage: React.FC = () => {
     if (remainingBeforeSave > 1) {
       setSelectedQueueIdx(0);
       setSuccessMsg(
-        `SKU "${newProduct.sku_helenbox}" cadastrado no catálogo! Carregando próximo produto novo (${
-          remainingBeforeSave - 1
-        } restante${remainingBeforeSave - 1 > 1 ? 's' : ''})...`
+        `SKU "${newProduct.sku_helenbox}" cadastrado! Carregando próximo item (${remainingBeforeSave - 1} restante${
+          remainingBeforeSave - 1 > 1 ? 's' : ''
+        }).`
       );
       setTimeout(() => {
         setIsSubmitting(false);
@@ -322,16 +511,15 @@ export const NewProductPage: React.FC = () => {
     } else {
       setSuccessMsg(
         cameFromInvoiceRef.current
-          ? `Produtos novos cadastrados no catálogo! Voltando ao Invoice para você conferir e confirmar a alimentação do estoque...`
-          : `Produto "${newProduct.name_pt}" (${newProduct.sku_helenbox}) cadastrado com sucesso!`
+          ? 'Produtos novos cadastrados! Voltando ao Invoice...'
+          : `Produto "${newProduct.name_pt}" cadastrado com sucesso.`
       );
       setTimeout(() => {
         navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos');
-      }, 900);
+      }, 800);
     }
   };
 
-  // Cadastrar todos os produtos restantes da fila da Invoice de uma só vez
   const handleRegisterAllRemainingFromQueue = () => {
     if (pendingInvoiceItems.length === 0) return;
     setIsSubmitting(true);
@@ -342,31 +530,7 @@ export const NewProductPage: React.FC = () => {
       const finalName = item.translated_name_pt.trim() || finalSku;
       const finalCategory = inferCategoryFromProductName(finalName);
       const totalUnits = item.quantity_pcs || 0;
-      const piecesPerBox = item.units_per_box || totalUnits;
-
-      const uoms: ProductUom[] = [
-        {
-          id: `uom-${productId}-un`,
-          variant_id: `var-${finalSku}`,
-          uom_type: item.unit_label?.toLowerCase().includes('dúzia') ? 'DZ' : 'UN',
-          description: `${item.unit_label || 'Peça'} Padrão`,
-          multiplier: item.unit_label?.toLowerCase().includes('dúzia') ? 12 : 1,
-          barcode: `UN-${finalSku}`,
-          is_default_sale: true,
-        },
-      ];
-
-      if (piecesPerBox > 0) {
-        uoms.push({
-          id: `uom-${productId}-cxm`,
-          variant_id: `var-${finalSku}`,
-          uom_type: 'CXM',
-          description: `Caixa Fechada (${piecesPerBox} un)`,
-          multiplier: piecesPerBox,
-          barcode: `CXM-${finalSku}`,
-          is_default_sale: false,
-        });
-      }
+      const piecesPerBox = item.units_per_box || 12;
 
       const prod: Product & { variants: ProductVariant[] } = {
         id: productId,
@@ -376,31 +540,30 @@ export const NewProductPage: React.FC = () => {
         brand: 'Helen Color',
         category: finalCategory,
         has_expiry: false,
-        image_url: item.image_url || `/products/${finalSku.replace(/\s+/g, '_')}.jpg`,
+        image_url: item.image_url || undefined,
         variants_count: 1,
         total_stock_units: totalUnits,
-        location_summary: `${warehouse} · ${floor} · Rua ${aisle}`,
+        location_summary: `${warehouseCode} · ${floorCode} · Rua ${aisleCode}`,
         created_at: new Date().toLocaleDateString('pt-BR'),
         variants: [
           {
             id: `var-${finalSku}`,
             product_id: productId,
             variant_sku: finalSku,
-            aroma_flavor: item.description_pt || finalName,
+            aroma_flavor: item.description_pt || undefined,
             volume: item.unit_label || 'Peça',
             packaging_info: item.packaging_info,
             unit_label: item.unit_label || 'Peça',
             qty_original: item.qty_original ?? totalUnits,
-            units_per_box: item.units_per_box,
+            units_per_box: piecesPerBox,
             boxes_count: item.master_boxes ?? 0,
             is_mixed_box: item.is_mixed_box,
             box_numbers: item.box_numbers,
             stock_units: totalUnits,
-            warehouse_code: warehouse,
-            floor,
-            aisle,
-            image_url: item.image_url || `/products/${finalSku.replace(/\s+/g, '_')}.jpg`,
-            uoms,
+            warehouse_code: warehouseCode,
+            floor: floorCode,
+            aisle: aisleCode,
+            image_url: item.image_url || undefined,
           },
         ],
       };
@@ -409,141 +572,209 @@ export const NewProductPage: React.FC = () => {
     });
 
     setPendingInvoiceItems([]);
-    setSuccessMsg(
-      `${pendingInvoiceItems.length} novos SKUs cadastrados no catálogo! Voltando ao Invoice para você conferir e confirmar a alimentação do estoque...`
-    );
+    setSuccessMsg(`${pendingInvoiceItems.length} novos SKUs cadastrados! Voltando ao Invoice...`);
     setTimeout(() => {
       navigate(getReturnInvoicePath());
-    }, 900);
+    }, 850);
+  };
+
+  // Shared Executive Minimalist Styles (identidade visual idêntica ao EditProductModal)
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    height: isMobile ? '44px' : '40px',
+    padding: '0 12px',
+    borderRadius: '10px',
+    border: '1px solid var(--border-light)',
+    background: 'var(--bg-input)',
+    color: 'var(--text-primary)',
+    fontSize: isMobile ? '16px' : '13px',
+    fontWeight: 500,
+    outline: 'none',
+    WebkitAppearance: 'none',
+    appearance: 'none',
+  };
+
+  const selectStyle: React.CSSProperties = {
+    ...inputStyle,
+    padding: '0 34px 0 12px',
+    background: 'var(--bg-card)',
+    cursor: 'pointer',
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: 'block',
+    fontSize: '12px',
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    marginBottom: '6px',
+  };
+
+  const cardStyle: React.CSSProperties = {
+    background: 'var(--bg-card)',
+    border: '1px solid var(--border-light)',
+    borderRadius: '14px',
+    padding: isMobile ? '16px' : '20px 22px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px',
+  };
+
+  const sectionTitleStyle: React.CSSProperties = {
+    fontSize: '14px',
+    fontWeight: 700,
+    color: 'var(--text-primary)',
+    margin: 0,
+    letterSpacing: '-0.01em',
+  };
+
+  const shortWhLabel = (code: string, name: string) => {
+    if (isMobile) return code;
+    const base = name.split('(')[0].replace(/Galpão\s*\d+\s*-\s*/i, '').trim();
+    return base ? `${code} · ${base}` : code;
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '880px', margin: '0 auto', width: '100%', textAlign: 'left' }}>
-      
-      {/* 1. Header do Topo */}
-      <div
-        className="card"
-        style={{
-          padding: isMobile ? '14px' : '18px 24px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          borderRadius: isMobile ? '12px' : '16px',
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-hover)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', textAlign: 'left' }}>
-          {!isMobile && <BackButton onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')} />}
-          <div>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', textAlign: 'left' }}>
-              {pendingInvoiceItems.length > 0
-                ? `INVOICE / CADASTRO AUTOMÁTICO DE SKU NOVO (${pendingInvoiceItems.length} PENDENTE${
-                    pendingInvoiceItems.length > 1 ? 'S' : ''
-                  })`
-                : 'PRODUTOS / NOVO CADASTRO'}
-            </div>
-            <h1 style={{ fontSize: isMobile ? '18px' : '22px', fontWeight: 800, margin: '2px 0 0', color: 'var(--text-primary)', textAlign: 'left' }}>
-              {pendingInvoiceItems.length > 0 ? 'Cadastrar Produto Novo do Invoice' : 'Cadastrar Produto'}
-            </h1>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', width: isMobile ? '100%' : 'auto' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')}
-            disabled={isSubmitting}
-            style={{ flex: isMobile ? 1 : 'initial', justifyContent: 'center' }}
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleSubmit}
-            disabled={isSubmitting}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', flex: isMobile ? 1.5 : 'initial' }}
-          >
-            <Check size={16} />
-            <span>
-              {isSubmitting
-                ? 'Salvando...'
-                : pendingInvoiceItems.length > 1
-                ? 'Salvar e Ir para o Próximo'
-                : 'Salvar Produto'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Painel da Fila de Produtos Novos vindos da Planilha de Invoice */}
-      {pendingInvoiceItems.length > 0 && (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: isMobile ? '14px' : '18px',
+        width: '100%',
+        maxWidth: '1080px',
+        margin: '0 auto',
+        paddingBottom: isMobile ? '96px' : '32px',
+        textAlign: 'left',
+      }}
+    >
+      {/* Header Desktop (no mobile a App Bar já mostra o título e botão voltar) */}
+      {!isMobile && (
         <div
-          className="card"
           style={{
-            padding: '18px 22px',
-            borderRadius: '16px',
-            background: 'var(--bg-card)',
-            border: '1.5px solid var(--helen-red)',
             display: 'flex',
-            flexDirection: 'column',
-            gap: '14px',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <BackButton
+              onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')}
+            />
+            <h1
+              style={{
+                fontSize: '20px',
+                fontWeight: 700,
+                color: 'var(--text-primary)',
+                letterSpacing: '-0.02em',
+                margin: 0,
+              }}
+            >
+              {pendingInvoiceItems.length > 0 ? 'Cadastrar Produto do Invoice' : 'Cadastrar Produto'}
+            </h1>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')}
+              disabled={isSubmitting}
+              style={{
+                height: '40px',
+                padding: '0 18px',
+                borderRadius: '9999px',
+                border: '1px solid var(--border-light)',
+                background: 'var(--bg-card)',
+                color: 'var(--text-secondary)',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={isSubmitting}
+              style={{
+                height: '40px',
+                padding: '0 20px',
+                borderRadius: '9999px',
+                border: 'none',
+                background: 'var(--helen-black)',
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+              }}
+            >
+              <Check size={15} />
+              <span>
+                {isSubmitting
+                  ? 'Salvando...'
+                  : pendingInvoiceItems.length > 1
+                  ? 'Salvar e Próximo'
+                  : 'Salvar Produto'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Fila de SKUs Novos vindos de Invoice (quando aplicável) */}
+      {pendingInvoiceItems.length > 0 && (
+        <div
+          style={{
+            ...cardStyle,
+            borderColor: 'var(--helen-black)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div
-                style={{
-                  width: '34px',
-                  height: '34px',
-                  borderRadius: '10px',
-                  background: 'var(--helen-red-subtle)',
-                  color: 'var(--helen-red)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <FileSpreadsheet size={18} />
-              </div>
-              <div>
-                <div style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  SKUs Novos Importados da Planilha ({pendingInvoiceItems.length} pendente
-                  {pendingInvoiceItems.length > 1 ? 's' : ''})
-                </div>
-                <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                  Os dados da planilha já foram preenchidos abaixo automaticamente para evitar retrabalho manual.
-                </div>
-              </div>
+              <FileSpreadsheet size={16} color="var(--text-primary)" />
+              <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                SKUs pendentes do Invoice ({pendingInvoiceItems.length})
+              </span>
             </div>
 
             {pendingInvoiceItems.length > 1 && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
                 onClick={handleRegisterAllRemainingFromQueue}
                 disabled={isSubmitting}
                 style={{
-                  borderRadius: 'var(--radius-pill)',
+                  height: '34px',
+                  padding: '0 14px',
+                  borderRadius: '9999px',
+                  border: '1px solid var(--border-light)',
+                  background: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
                   fontSize: '12px',
-                  fontWeight: 700,
-                  padding: '7px 14px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
                 }}
               >
-                <Sparkles size={14} color="var(--helen-red)" />
-                <span>Cadastrar Todos os {pendingInvoiceItems.length} SKUs de Uma Vez</span>
+                <Sparkles size={13} />
+                <span>Cadastrar todos ({pendingInvoiceItems.length})</span>
               </button>
             )}
           </div>
 
-          {/* Pílulas dos SKUs na fila */}
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {pendingInvoiceItems.map((item, idx) => {
               const isCurrent = idx === Math.min(selectedQueueIdx, pendingInvoiceItems.length - 1);
@@ -553,39 +784,18 @@ export const NewProductPage: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedQueueIdx(idx)}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    padding: '6px 12px 6px 8px',
+                    padding: '7px 12px',
                     borderRadius: '10px',
-                    border: isCurrent ? '1.5px solid var(--helen-red)' : '1px solid var(--border-light)',
-                    background: isCurrent ? 'var(--bg-surface-hover)' : 'var(--bg-surface)',
+                    border: isCurrent ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                    background: isCurrent ? 'var(--helen-black)' : 'var(--bg-surface)',
+                    color: isCurrent ? '#FFFFFF' : 'var(--text-primary)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    fontFamily: 'var(--font-mono)',
                     cursor: 'pointer',
-                    textAlign: 'left',
                   }}
                 >
-                  {item.image_url && (
-                    <img
-                      src={item.image_url}
-                      alt={item.supplier_code}
-                      style={{ width: '28px', height: '28px', borderRadius: '6px', objectFit: 'cover' }}
-                    />
-                  )}
-                  <div>
-                    <div
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '11.5px',
-                        fontWeight: 800,
-                        color: isCurrent ? 'var(--helen-red)' : 'var(--text-primary)',
-                      }}
-                    >
-                      {item.supplier_code}
-                    </div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                      {item.translated_name_pt} • {item.quantity_pcs.toLocaleString('pt-BR')} pç
-                    </div>
-                  </div>
+                  {item.supplier_code}
                 </button>
               );
             })}
@@ -593,793 +803,844 @@ export const NewProductPage: React.FC = () => {
         </div>
       )}
 
-      {/* Notificação de Sucesso */}
+      {/* Alertas limpos (monocromáticos) */}
+      {errorMsg && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: '12px',
+            border: '1px solid #FCA5A5',
+            background: '#FEF2F2',
+            color: '#991B1B',
+            fontSize: '13px',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+          }}
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#991B1B' }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {successMsg && (
         <div
           style={{
-            background: 'var(--color-success-bg)',
-            color: 'var(--color-success)',
-            border: '1px solid var(--color-success-border)',
-            borderRadius: 'var(--radius-md)',
-            padding: '14px 20px',
+            padding: '12px 16px',
+            borderRadius: '12px',
+            border: '1px solid var(--border-hover)',
+            background: 'var(--bg-card)',
+            color: 'var(--text-primary)',
+            fontSize: '13px',
+            fontWeight: 600,
             display: 'flex',
             alignItems: 'center',
-            gap: '10px',
-            fontWeight: 700,
-            fontSize: '13.5px',
-            textAlign: 'left',
+            gap: '8px',
           }}
         >
-          <Check size={18} />
+          <Check size={16} />
           <span>{successMsg}</span>
         </div>
       )}
 
-      {/* Formulário Principal */}
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%', textAlign: 'left' }}>
-        
-        {/* Bloco 1: Dados do Produto */}
-        <div className="card" style={{ padding: '24px 28px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-hover)' }}>
-          
-          {/* Cabeçalho do Card */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px', borderBottom: '1px solid var(--border-light)', paddingBottom: '14px' }}>
-            <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'var(--helen-red-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--helen-red)', flexShrink: 0 }}>
-              <Package size={18} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)', textAlign: 'left' }}>
-                Dados do Produto
-              </h2>
-              <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', textAlign: 'left', marginTop: '1px' }}>
-                Identificação básica do item no catálogo Helen Color
-              </span>
-            </div>
-          </div>
+      {/* Formulário Principal — 2 colunas limpas no Desktop, 1 coluna fluida no Mobile */}
+      <form
+        onSubmit={handleSubmit}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.15fr) minmax(0, 1fr)',
+          gap: isMobile ? '14px' : '18px',
+          alignItems: 'start',
+          width: '100%',
+        }}
+      >
+        {/* COLUNA ESQUERDA: Identificação + Códigos de Barras */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px', minWidth: 0 }}>
+          {/* Card 1: Identificação */}
+          <div style={cardStyle}>
+            <h2 style={sectionTitleStyle}>Identificação</h2>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
-            
-            {/* Categoria */}
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Categoria:
-              </label>
-              <input
-                type="text"
-                list="category-suggestions"
-                placeholder="Ex: Esmalte, Gel Construtor, Lixas & Brocas, Cabines & Equipamentos..."
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
-                  textAlign: 'left',
+            {/* Categoria com busca em TODAS as categorias cadastradas */}
+            <div ref={categoryBoxRef} style={{ position: 'relative' }}>
+              <label style={labelStyle}>Categoria</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCategoryMenuOpen((prev) => !prev);
+                  setCategorySearch('');
                 }}
-              />
-              <datalist id="category-suggestions">
-                <option value="Esmalte" />
-                <option value="Gel Construtor" />
-                <option value="Lixas & Brocas" />
-                <option value="Moldes & Tips" />
-                <option value="Cabines & Equipamentos" />
-                <option value="Acessórios & Preparadores" />
-                <option value="Líquidos & Cuidados" />
-                <option value="Kits & Coleções" />
-              </datalist>
-            </div>
-
-            {/* Produto (Nome) */}
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Produto:
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: Esmalte em Gel Helen Color Coleção Nude"
-                value={namePt}
-                onChange={(e) => setNamePt(e.target.value)}
                 style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
-                  fontWeight: 600,
+                  ...inputStyle,
+                  background: 'var(--bg-card)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
                   textAlign: 'left',
-                }}
-              />
-            </div>
-
-            {/* Descrição */}
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Descrição & Embalagem:
-              </label>
-              <textarea
-                placeholder="Ex: Secagem em cabine LED/UV, alta cobertura, durabilidade prolongada..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13px',
-                  fontFamily: 'var(--font-sans)',
-                  resize: 'vertical',
-                  textAlign: 'left',
-                }}
-              />
-            </div>
-
-            {/* Cor (# da Cor) - exibido após a Descrição quando for Esmalte */}
-            {isEsmalte && (
-              <div
-                style={{
-                  textAlign: 'left',
-                  background: 'var(--bg-surface-hover)',
-                  padding: '14px 16px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-hover)',
+                  color: category ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  <Hash size={14} color="var(--helen-red)" />
-                  <span>Cor (# da Cor do Esmalte):</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: #01, #50, #861..."
-                  value={colorCode}
-                  onChange={(e) => setColorCode(e.target.value)}
+                <span
                   style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13.5px',
-                    fontWeight: 700,
-                    fontFamily: 'var(--font-mono)',
-                    textAlign: 'left',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    paddingRight: '8px',
                   }}
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                  Digite a hashtag do tom do esmalte para identificação visual e pedidos
+                >
+                  {category || `Selecionar entre ${registeredCategories.length} categorias...`}
                 </span>
-              </div>
-            )}
+                <ChevronDown size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+              </button>
 
-            {/* Tipo de Peça */}
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Tipo de Peça (Unid.):
-              </label>
-              <input
-                type="text"
-                list="piecetype-suggestions"
-                placeholder="Ex: Peça, Dúzia, Pacote, Frasco..."
-                value={pieceType}
-                onChange={(e) => setPieceType(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
-                  textAlign: 'left',
-                }}
-              />
-              <datalist id="piecetype-suggestions">
-                <option value="Peça" />
-                <option value="Dúzia" />
-                <option value="Pacote" />
-                <option value="Frasco" />
-                <option value="Pote" />
-                <option value="Unidade" />
-              </datalist>
-            </div>
-
-            {/* Imagem do Produto */}
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Imagem do Produto:
-              </label>
-
-              <input
-                type="file"
-                ref={fileInputRef}
-                accept="image/*"
-                style={{ display: 'none' }}
-                onChange={handleFileChange}
-              />
-
-              {imagePreview ? (
+              {isCategoryMenuOpen && (
                 <div
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '16px',
-                    padding: '14px 16px',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-surface-hover)',
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    left: 0,
+                    right: 0,
+                    zIndex: 60,
+                    background: 'var(--bg-card)',
                     border: '1px solid var(--border-hover)',
-                    textAlign: 'left',
+                    borderRadius: '12px',
+                    boxShadow: '0 14px 32px rgba(15, 23, 42, 0.14)',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
                   }}
                 >
-                  <img
-                    src={imagePreview}
-                    alt="Prévia do Produto"
+                  <div
                     style={{
-                      width: '76px',
-                      height: '76px',
-                      objectFit: 'cover',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-hover)',
+                      padding: '8px',
+                      borderBottom: '1px solid var(--border-light)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
                     }}
-                  />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', textAlign: 'left' }}>
-                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-success)', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                      <Check size={14} />
-                      <span>Imagem carregada pronta para salvar</span>
-                    </span>
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                  >
+                    <Search size={14} color="var(--text-muted)" style={{ marginLeft: '4px', flexShrink: 0 }} />
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Buscar categoria ou criar nova..."
+                      value={categorySearch}
+                      onChange={(e) => setCategorySearch(e.target.value)}
+                      style={{
+                        flex: 1,
+                        border: 'none',
+                        outline: 'none',
+                        background: 'transparent',
+                        color: 'var(--text-primary)',
+                        fontSize: isMobile ? '16px' : '13px',
+                        height: '30px',
+                      }}
+                    />
+                    {categorySearch && (
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="btn btn-secondary btn-sm"
-                        style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
+                        onClick={() => setCategorySearch('')}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer',
+                          padding: '2px',
+                          display: 'flex',
+                        }}
                       >
-                        <Upload size={13} />
-                        <span>Trocar Imagem</span>
+                        <X size={14} />
                       </button>
+                    )}
+                  </div>
+
+                  <div style={{ maxHeight: '240px', overflowY: 'auto', padding: '4px' }}>
+                    {categorySearch.trim() && !hasExactCategoryMatch && (
                       <button
                         type="button"
-                        onClick={handleRemoveImage}
-                        className="btn btn-danger btn-sm"
-                        style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
+                        onClick={() => {
+                          setCategory(categorySearch.trim());
+                          setIsCategoryMenuOpen(false);
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: 'var(--bg-surface)',
+                          color: 'var(--text-primary)',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          marginBottom: '4px',
+                        }}
                       >
-                        <Trash2 size={13} />
-                        <span>Remover</span>
+                        <Plus size={14} />
+                        <span>Criar categoria "{categorySearch.trim()}"</span>
                       </button>
-                    </div>
+                    )}
+
+                    {filteredCategories.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '14px 10px',
+                          fontSize: '12.5px',
+                          color: 'var(--text-muted)',
+                          textAlign: 'center',
+                        }}
+                      >
+                        Nenhuma categoria encontrada.
+                      </div>
+                    ) : (
+                      filteredCategories.map((cat) => {
+                        const selected = cat.name === category;
+                        return (
+                          <button
+                            key={cat.name}
+                            type="button"
+                            onClick={() => {
+                              setCategory(cat.name);
+                              setIsCategoryMenuOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '9px 10px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: selected ? 'var(--helen-black)' : 'transparent',
+                              color: selected ? '#FFFFFF' : 'var(--text-primary)',
+                              fontSize: '13px',
+                              fontWeight: selected ? 600 : 500,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {cat.name}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                opacity: selected ? 0.8 : 0.6,
+                                flexShrink: 0,
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {cat.count}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    width: '100%',
-                    padding: '22px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '2px dashed var(--border-hover)',
-                    background: 'var(--bg-surface-hover)',
-                    cursor: 'pointer',
-                    color: 'var(--text-secondary)',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--helen-red)';
-                    e.currentTarget.style.color = 'var(--helen-red)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--border-hover)';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }}
-                >
-                  <ImageIcon size={18} />
-                  <span>Carregar Imagem do Produto</span>
-                </button>
               )}
             </div>
 
-          </div>
-        </div>
-
-        {/* Bloco 2: Caixa Master & Embalagens */}
-        <div className="card" style={{ padding: '24px 28px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-hover)' }}>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px', borderBottom: '1px solid var(--border-light)', paddingBottom: '14px' }}>
-            <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'var(--helen-red-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--helen-red)', flexShrink: 0 }}>
-              <Box size={18} />
-            </div>
+            {/* Nome do Produto */}
             <div>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)', textAlign: 'left' }}>
-                Caixa Master & Embalagens
-              </h2>
-              <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', textAlign: 'left', marginTop: '1px' }}>
-                Defina a quantidade de peças da caixa, numeração das caixas e embalagens fracionadas
-              </span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
-            
-            {/* Linha 1: Peças por Caixa Master + Qtd de Caixas Master */}
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px', alignItems: 'flex-start' }}>
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Un. por Caixa Master:
-                </label>
-                <input
-                  type="number"
-                  placeholder="Ex: 120, 240, 500..."
-                  value={masterBoxQty}
-                  onChange={(e) => {
-                    setMasterBoxQty(e.target.value);
-                    setInvoiceExactPieces(null);
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    textAlign: 'left',
-                  }}
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                  Total de peças dentro de 1 caixa fechada
-                </span>
-              </div>
-
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Quantidade de Caixas (Caixas próprias):
-                </label>
-                <input
-                  type="number"
-                  placeholder="Ex: 5, 10, 20 caixas..."
-                  value={masterBoxesCount}
-                  onChange={(e) => {
-                    setMasterBoxesCount(e.target.value);
-                    setInvoiceExactPieces(null);
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    textAlign: 'left',
-                  }}
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                  Quantas caixas próprias chegaram no container
-                </span>
-              </div>
+              <label style={labelStyle}>Nome do Produto</label>
+              <input
+                type="text"
+                placeholder="Ex: Esmalte em Gel Coleção Encanto Magnético"
+                value={namePt}
+                onChange={(e) => setNamePt(e.target.value)}
+                required
+                style={inputStyle}
+              />
             </div>
 
-            {/* Linha 2: Box e Pacote editáveis lado a lado */}
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px' }}>
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Box / Dúzia (Quantidade editável):
-                </label>
-                <input
-                  type="number"
-                  placeholder="Ex: 12 un por caixinha"
-                  value={boxQty}
-                  onChange={(e) => setBoxQty(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13.5px',
-                    textAlign: 'left',
-                  }}
-                />
-                {boxCalculationHint() && (
-                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 600, marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                    ↳ {boxCalculationHint()}
-                  </span>
-                )}
-              </div>
-
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Nº das Caixas no Container:
-                </label>
+            {/* Código Fornecedor & SKU Interno */}
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+              <div>
+                <label style={labelStyle}>Código / SKU</label>
                 <input
                   type="text"
-                  placeholder="Ex: 292-296 ou 17, 18, 19"
-                  value={boxNumbers}
-                  onChange={(e) => setBoxNumbers(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13.5px',
-                    fontFamily: 'var(--font-mono)',
-                    textAlign: 'left',
-                  }}
+                  placeholder="Ex: RZJY-161"
+                  value={supplierCode}
+                  onChange={(e) => setSupplierCode(e.target.value)}
+                  required
+                  style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontWeight: 600 }}
+                />
+              </div>
+
+              <div>
+                <label style={labelStyle}>SKU Interno (opcional)</label>
+                <input
+                  type="text"
+                  placeholder="Mesmo do código se vazio"
+                  value={skuHelenbox}
+                  onChange={(e) => setSkuHelenbox(e.target.value)}
+                  style={{ ...inputStyle, fontFamily: 'var(--font-mono)' }}
                 />
               </div>
             </div>
 
-            {/* Linha 3: Opções Por Unidade e Caixa Mista */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '24px', textAlign: 'left', paddingTop: '4px', borderTop: '1px dashed var(--border-light)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', cursor: 'pointer' }}>
+            {/* Descrição curta (1 linha) + Tipo de Unidade */}
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1.4fr 1fr', gap: '12px' }}>
+              <div>
+                <label style={labelStyle}>Descrição curta</label>
                 <input
-                  type="checkbox"
-                  checked={sellByUnit}
-                  onChange={(e) => setSellByUnit(e.target.checked)}
-                  style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                  type="text"
+                  placeholder="Ex: 15ml · Frasco individual"
+                  value={shortDesc}
+                  onChange={(e) => setShortDesc(e.target.value)}
+                  style={inputStyle}
                 />
-                <span>Por Unidade (Permitir movimentação e venda avulsa por peça)</span>
-              </label>
+              </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={isMixedBox}
-                  onChange={(e) => setIsMixedBox(e.target.checked)}
-                  style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                />
-                <span>Possui Caixa Mista (+ 1 mista compartilhada)</span>
-              </label>
+              <div>
+                <label style={labelStyle}>Unidade de Venda</label>
+                <div style={{ position: 'relative' }}>
+                  <select
+                    value={unitLabel}
+                    onChange={(e) => setUnitLabel(e.target.value)}
+                    style={selectStyle}
+                  >
+                    {UNIT_LABEL_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={15}
+                    color="var(--text-muted)"
+                    style={{
+                      position: 'absolute',
+                      right: '11px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+              </div>
             </div>
 
-            {/* Linha 4: Cálculo Automático do Total de Peças */}
-            {totalCalculationSummary() && (
-              <div
-                style={{
-                  background: 'var(--bg-surface-hover)',
-                  border: '1px solid var(--border-hover)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: '12px 18px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  textAlign: 'left',
-                  marginTop: '4px',
-                }}
-              >
-                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                  Total a Alimentar no Sistema:
-                </span>
-                <span style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  {totalCalculationSummary()}
-                </span>
+            {/* Cor (#) quando categoria for Esmalte */}
+            {isEsmalte && (
+              <div>
+                <label style={labelStyle}>Cor / Numeração (#)</label>
+                <input
+                  type="text"
+                  placeholder="Ex: #01, #33, A"
+                  value={colorCode}
+                  onChange={(e) => setColorCode(e.target.value)}
+                  style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontWeight: 600 }}
+                />
               </div>
             )}
 
-          </div>
-        </div>
+            {/* Foto do Produto (galeria / câmera / arquivo) */}
+            <div style={{ paddingTop: '4px' }}>
+              <label style={labelStyle}>Foto do Produto</label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                style={{ display: 'none' }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div
+                  style={{
+                    width: '60px',
+                    height: '60px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--border-light)',
+                    background: 'var(--bg-surface)',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {imagePreview ? (
+                    <img
+                      src={imagePreview}
+                      alt="Prévia do produto"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <ImageIcon size={22} color="var(--text-muted)" />
+                  )}
+                </div>
 
-        {/* Bloco 3: Validade & Lote */}
-        <div className="card" style={{ padding: '24px 28px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-hover)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: hasExpiry ? '18px' : '0', borderBottom: hasExpiry ? '1px solid var(--border-light)' : 'none', paddingBottom: hasExpiry ? '14px' : '0' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'var(--bg-surface-hover)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', flexShrink: 0 }}>
-                <Calendar size={18} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{
+                      height: '38px',
+                      padding: '0 14px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Camera size={14} />
+                    <span>{imagePreview ? 'Trocar foto' : 'Adicionar foto'}</span>
+                  </button>
+
+                  {imagePreview && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveImage}
+                      style={{
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-light)',
+                        background: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>Remover</span>
+                    </button>
+                  )}
+                </div>
               </div>
+            </div>
+          </div>
+
+          {/* Card 2: Códigos de Barras (EAN) */}
+          <div style={cardStyle}>
+            <h2 style={sectionTitleStyle}>Códigos de Barras (EAN)</h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
               <div>
-                <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)', textAlign: 'left' }}>
-                  Validade & Lote
-                </h2>
-                <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', textAlign: 'left', marginTop: '1px' }}>
-                  Controle de data de validade e lote do produto
-                </span>
+                <label style={labelStyle}>EAN Unidade / {unitLabel} (1 un)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="text"
+                    placeholder="Ex: 6972760070118"
+                    value={unitBarcodeInput}
+                    onChange={(e) => setUnitBarcodeInput(e.target.value)}
+                    style={{ ...inputStyle, flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActiveScanTarget('UNIT')}
+                    aria-label="Ler EAN unidade"
+                    style={{
+                      height: isMobile ? '44px' : '40px',
+                      width: isMobile ? '44px' : 'auto',
+                      padding: isMobile ? '0' : '0 13px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: 'var(--helen-black)',
+                      color: '#FFFFFF',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Camera size={15} />
+                    {!isMobile && <span>Ler</span>}
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={hasExpiry}
-                onChange={(e) => setHasExpiry(e.target.checked)}
-                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-              />
-              <span>Produto possui validade</span>
-            </label>
-          </div>
-
-          {hasExpiry && (
-            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px', textAlign: 'left', marginTop: '14px' }}>
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Data de Validade (Mês/Ano ou DD/MM/AAAA):
+              <div>
+                <label style={labelStyle}>
+                  EAN {packSingular} ({unitsPerPack || '12'} un)
                 </label>
-                <input
-                  type="text"
-                  placeholder="Ex: 10/2028 ou 31/10/2028"
-                  value={expiryDate}
-                  onChange={(e) => setExpiryDate(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13.5px',
-                    fontFamily: 'var(--font-mono)',
-                    textAlign: 'left',
-                  }}
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                  Data de validade registrada na embalagem
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="text"
+                    placeholder="Ex: 6972760800012"
+                    value={packBarcodeInput}
+                    onChange={(e) => setPackBarcodeInput(e.target.value)}
+                    style={{ ...inputStyle, flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActiveScanTarget('PACK')}
+                    aria-label={`Ler EAN ${packSingular.toLowerCase()}`}
+                    style={{
+                      height: isMobile ? '44px' : '40px',
+                      width: isMobile ? '44px' : 'auto',
+                      padding: isMobile ? '0' : '0 13px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Camera size={15} />
+                    {!isMobile && <span>Ler</span>}
+                  </button>
+                </div>
               </div>
-
-              <div style={{ textAlign: 'left' }}>
-                <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Lote do Fabricante:
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: LOTE-202610-01"
-                  value={lotNumber}
-                  onChange={(e) => setLotNumber(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-hover)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '13.5px',
-                    fontFamily: 'var(--font-mono)',
-                    textAlign: 'left',
-                  }}
-                />
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                  Código do lote impresso na embalagem ou fatura
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Bloco 4: SKUs (Código da Planilha ao lado do SKU HelenBox) */}
-        <div className="card" style={{ padding: '24px 28px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-hover)' }}>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px', borderBottom: '1px solid var(--border-light)', paddingBottom: '14px' }}>
-            <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'var(--helen-red-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--helen-red)', flexShrink: 0 }}>
-              <Barcode size={18} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)', textAlign: 'left' }}>
-                Código da Planilha (SKU) & SKU HelenBox
-              </h2>
-              <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', textAlign: 'left', marginTop: '1px' }}>
-                O sistema reconhece este código automaticamente ao importar próximas planilhas de Invoice
-              </span>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '18px', textAlign: 'left' }}>
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Código na Planilha (Fornecedor / Invoice):
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: HCMJ-01, CGJ-1503..."
-                value={chineseSku}
-                onChange={(e) => setChineseSku(e.target.value.toUpperCase())}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 700,
-                  textAlign: 'left',
-                }}
-              />
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                Usado para identificar e alimentar o produto automaticamente nas invoices
-              </span>
-            </div>
-
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                SKU no Sistema (HelenBox):
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: HB-ESM-001 ou igual ao código..."
-                value={newSku}
-                onChange={(e) => setNewSku(e.target.value.toUpperCase())}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '13.5px',
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 700,
-                  textAlign: 'left',
-                }}
-              />
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', display: 'block', textAlign: 'left' }}>
-                Código interno do sistema HelenBox para estocagem e bipagem
-              </span>
             </div>
           </div>
         </div>
 
-        {/* Bloco 5: Local onde vai ficar (Alocação) */}
-        <div className="card" style={{ padding: '24px 28px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-hover)' }}>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px', borderBottom: '1px solid var(--border-light)', paddingBottom: '14px' }}>
-            <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'var(--helen-red-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--helen-red)', flexShrink: 0 }}>
-              <MapPin size={18} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)', textAlign: 'left' }}>
-                Local onde vai ficar
-              </h2>
-              <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', textAlign: 'left', marginTop: '1px' }}>
-                Endereçamento físico de armazenamento no galpão
-              </span>
-            </div>
-          </div>
+        {/* COLUNA DIREITA: Embalagem (Caixa/Pacote) & Estoque + Localização */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '14px' : '18px', minWidth: 0 }}>
+          {/* Card 3: Embalagem & Estoque (Caixa OU Pacote) */}
+          <div style={cardStyle}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <h2 style={sectionTitleStyle}>Embalagem e Estoque</h2>
 
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '14px', textAlign: 'left' }}>
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Galpão:
-              </label>
-              <select
-                value={warehouse}
-                onChange={(e) => setWarehouse(e.target.value)}
+              {/* Seletor Caixa | Pacote */}
+              <div
                 style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: isMobile ? '16px' : '13px',
-                  fontWeight: 700,
+                  display: 'inline-flex',
+                  padding: '3px',
+                  borderRadius: '10px',
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-light)',
+                  gap: '3px',
                 }}
               >
-                {warehouses.map((wh) => (
-                  <option key={wh.id} value={wh.code}>
-                    {wh.name} ({wh.code})
-                  </option>
-                ))}
-              </select>
+                {(['CAIXA', 'PACOTE'] as PackMode[]).map((mode) => {
+                  const active = packMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setPackMode(mode)}
+                      style={{
+                        height: '30px',
+                        padding: '0 14px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: active ? 'var(--helen-black)' : 'transparent',
+                        color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      {mode === 'CAIXA' ? 'Caixa' : 'Pacote'}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Piso / Andar:
-              </label>
-              <select
-                value={floor}
-                onChange={(e) => setFloor(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: isMobile ? '16px' : '13px',
-                  fontWeight: 700,
-                }}
-              >
-                {(storageFloors.filter((f) => f.warehouse_code === warehouse).length > 0
-                  ? storageFloors.filter((f) => f.warehouse_code === warehouse)
-                  : [{ id: 'p1', code: 'P1', name: 'Piso 1' }]
-                ).map((fl) => (
-                  <option key={fl.id} value={fl.code}>
-                    {fl.name} ({fl.code})
-                  </option>
-                ))}
-              </select>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={labelStyle}>Qtd. {packPlural}</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={packCount}
+                  onChange={(e) => handlePackCountChange(e.target.value)}
+                  style={{ ...inputStyle, fontVariantNumeric: 'tabular-nums' }}
+                />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Unid. / {packSingular}</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  value={unitsPerPack}
+                  onChange={(e) => handleUnitsPerPackChange(e.target.value)}
+                  style={{ ...inputStyle, fontVariantNumeric: 'tabular-nums' }}
+                />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Estoque Total (Peças)</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={stockUnits}
+                  onChange={(e) => handleStockUnitsChange(e.target.value)}
+                  style={{ ...inputStyle, fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}
+                />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Nº {packMode === 'PACOTE' ? 'dos Pacotes' : 'das Caixas'}</label>
+                <input
+                  type="text"
+                  placeholder="Opcional"
+                  value={boxNumbers}
+                  onChange={(e) => setBoxNumbers(e.target.value)}
+                  style={inputStyle}
+                />
+              </div>
             </div>
 
-            <div style={{ textAlign: 'left' }}>
-              <label style={{ display: 'block', textAlign: 'left', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                Rua:
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: A, B, C..."
-                value={aisle}
-                onChange={(e) => setAisle(e.target.value.toUpperCase())}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-hover)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: isMobile ? '16px' : '13px',
-                  fontWeight: 700,
-                  textAlign: 'left',
-                }}
+            {packMode === 'CAIXA' && (
+              <MonochromeToggle
+                checked={isMixedBox}
+                onToggle={setIsMixedBox}
+                label="Possui caixa mista compartilhada"
               />
+            )}
+
+            <div style={{ height: '1px', background: 'var(--border-subtle)' }} />
+
+            <MonochromeToggle
+              checked={hasExpiry}
+              onToggle={setHasExpiry}
+              label="Controlar validade e lote"
+            />
+
+            {hasExpiry && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={labelStyle}>Validade</label>
+                  <input
+                    type="date"
+                    value={expiryDate}
+                    onChange={(e) => setExpiryDate(e.target.value)}
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label style={labelStyle}>Lote</label>
+                  <input
+                    type="text"
+                    placeholder="Ex: L2026-01"
+                    value={lotNumber}
+                    onChange={(e) => setLotNumber(e.target.value)}
+                    style={{ ...inputStyle, fontFamily: 'var(--font-mono)' }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Card 4: Localização no Galpão (Galpão -> Piso -> Rua) */}
+          <div style={cardStyle}>
+            <h2 style={sectionTitleStyle}>Localização no Galpão</h2>
+
+            {/* Galpão */}
+            <div>
+              <label style={labelStyle}>Galpão</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {warehouses.map((wh) => {
+                  const active = warehouseCode === wh.code;
+                  return (
+                    <button
+                      key={wh.id}
+                      type="button"
+                      onClick={() => handleSelectWarehouse(wh.code)}
+                      style={{
+                        height: '36px',
+                        padding: '0 13px',
+                        borderRadius: '10px',
+                        border: active ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                        color: active ? '#FFFFFF' : 'var(--text-primary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {shortWhLabel(wh.code, wh.name)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Piso / Andar */}
+            <div>
+              <label style={labelStyle}>Piso / Andar</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {availableFloors.map((fl) => {
+                  const active = floorCode === fl.code;
+                  return (
+                    <button
+                      key={fl.id}
+                      type="button"
+                      onClick={() => handleSelectFloor(fl.code)}
+                      style={{
+                        height: '36px',
+                        padding: '0 13px',
+                        borderRadius: '10px',
+                        border: active ? '1.5px solid var(--helen-black)' : '1px solid var(--border-light)',
+                        background: active ? 'var(--helen-black)' : 'var(--bg-card)',
+                        color: active ? '#FFFFFF' : 'var(--text-primary)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {fl.name} ({fl.code})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Rua */}
+            <div>
+              <label style={labelStyle}>Rua</label>
+              <div style={{ position: 'relative' }}>
+                <select
+                  value={aisleCode}
+                  onChange={(e) => setAisleCode(e.target.value)}
+                  style={selectStyle}
+                >
+                  {availableAisles.map((a) => (
+                    <option key={a.id} value={a.code}>
+                      {a.name || `Rua ${a.code}`}
+                      {a.description ? ` — ${a.description}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  size={15}
+                  color="var(--text-muted)"
+                  style={{
+                    position: 'absolute',
+                    right: '11px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    pointerEvents: 'none',
+                  }}
+                />
+              </div>
             </div>
           </div>
         </div>
+      </form>
 
-        {/* Botões Finais de Ação */}
+      {/* Barra inferior fixa no Mobile */}
+      {isMobile && (
         <div
-          className="card"
           style={{
-            padding: isMobile ? '14px' : '18px 24px',
-            display: 'flex',
-            flexDirection: isMobile ? 'column-reverse' : 'row',
-            alignItems: isMobile ? 'stretch' : 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            borderRadius: isMobile ? '12px' : '16px',
-            marginBottom: isMobile ? '12px' : '40px',
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+            zIndex: 45,
             background: 'var(--bg-card)',
-            border: '1px solid var(--border-hover)',
+            borderTop: '1px solid var(--border-light)',
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            boxShadow: '0 -4px 16px rgba(15, 23, 42, 0.06)',
           }}
         >
           <button
             type="button"
-            className="btn btn-secondary"
             onClick={() => navigate(cameFromInvoiceRef.current ? getReturnInvoicePath() : '/produtos')}
             disabled={isSubmitting}
+            style={{
+              flex: 1,
+              height: '44px',
+              borderRadius: '9999px',
+              border: '1px solid var(--border-light)',
+              background: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
+              fontSize: '14px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
           >
-            Cancelar e Voltar
+            Cancelar
           </button>
-
           <button
-            type="submit"
-            className="btn btn-primary"
+            type="button"
+            onClick={handleSubmit}
             disabled={isSubmitting}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 24px', fontSize: '13.5px' }}
+            style={{
+              flex: 1.5,
+              height: '44px',
+              borderRadius: '9999px',
+              border: 'none',
+              background: 'var(--helen-black)',
+              color: '#FFFFFF',
+              fontSize: '14px',
+              fontWeight: 600,
+              cursor: isSubmitting ? 'not-allowed' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '7px',
+            }}
           >
-            <Check size={18} />
-            <span>
-              {isSubmitting
-                ? 'Salvando...'
-                : pendingInvoiceItems.length > 1
-                ? `Salvar e Próximo (${pendingInvoiceItems.length - 1} restante${
-                    pendingInvoiceItems.length - 1 > 1 ? 's' : ''
-                  })`
-                : 'Salvar Produto no HelenBox'}
-            </span>
-            {pendingInvoiceItems.length > 1 && <ArrowRight size={16} />}
+            <Check size={16} />
+            <span>{isSubmitting ? 'Salvando...' : 'Salvar Produto'}</span>
           </button>
         </div>
-      </form>
+      )}
+
+      {/* Leitor de câmera para EAN Unidade ou Caixa/Pacote */}
+      <CameraBarcodeScannerModal
+        isOpen={activeScanTarget !== null}
+        mode="lookup"
+        subtitle={
+          activeScanTarget === 'PACK'
+            ? `Ler EAN ${packSingular}`
+            : `Ler EAN ${unitLabel}`
+        }
+        onDetected={handleCameraDetected}
+        onClose={() => setActiveScanTarget(null)}
+      />
     </div>
   );
 };
