@@ -82,6 +82,17 @@ export class ProductUseCases {
     });
   }
 
+  async deleteProductVariant(actor: AuthActor, productId: string, variantId: string): Promise<void> {
+    await this.productRepo.deleteVariant(productId, variantId);
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'DELETE_PRODUCT',
+      target_id: variantId,
+      details: `Removeu variação ${variantId} do produto ${productId}`,
+    });
+  }
+
   async relocateVariant(
     actor: AuthActor,
     input: {

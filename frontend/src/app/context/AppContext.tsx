@@ -301,10 +301,20 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     isBackendApiEnabled() ? 'OFFLINE' : 'LOCAL'
   );
   const [isSyncingBackend, setIsSyncingBackend] = useState(false);
+  const [syncErrorBanner, setSyncErrorBanner] = useState<string | null>(null);
   const backendConnectedRef = useRef(false);
 
   const isUuidLike = (val?: string | null) =>
     Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
+  const reportDbSyncError = useCallback((action: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : 'Falha de comunicação com o servidor.';
+    console.error(`[HelenBox DB] ${action}:`, err);
+    setSyncErrorBanner(`Erro ao salvar (${action}): ${msg}`);
+    setTimeout(() => {
+      setSyncErrorBanner((prev) => (prev && prev.includes(action) ? null : prev));
+    }, 6000);
+  }, []);
 
   // Theme state
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -449,26 +459,66 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (isBackendApiEnabled() && backendConnectedRef.current) {
       helenboxApi
         .createWarehouse({ code: newWh.code, name: newWh.name, address: newWh.address })
-        .then((created) => {
-          setWarehouses((prev) => prev.map((item) => (item.id === id ? created : item)));
+        .then(async (created) => {
+          // Recarrega estrutura real do banco para substituir IDs temporários de galpão, P1 e Rua A pelos UUIDs reais
+          const structure = await helenboxApi.getWarehouseStructure();
+          setWarehouses(structure.warehouses);
+          setStorageFloors(structure.floors);
+          setStorageAisles(structure.aisles);
+          setCurrentWarehouse(structure.warehouses.find((w) => w.id === created.id) || created);
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Criar galpão', err));
     }
   };
 
   const updateWarehouse = (updated: Warehouse) => {
+    const prevWh = warehouses.find((w) => w.id === updated.id);
     setWarehouses((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
     if (currentWarehouse.id === updated.id) {
       setCurrentWarehouse(updated);
     }
+    if (prevWh && prevWh.code !== updated.code) {
+      setStorageFloors((prev) =>
+        prev.map((f) => (f.warehouse_code === prevWh.code ? { ...f, warehouse_code: updated.code } : f))
+      );
+      setStorageAisles((prev) =>
+        prev.map((a) => (a.warehouse_code === prevWh.code ? { ...a, warehouse_code: updated.code } : a))
+      );
+      setProducts((prev) =>
+        prev.map((p) => {
+          const hasMatch = p.variants.some((v) => v.warehouse_code === prevWh.code);
+          if (!hasMatch) return p;
+          const nextVariants = p.variants.map((v) =>
+            v.warehouse_code === prevWh.code ? { ...v, warehouse_code: updated.code } : v
+          );
+          const firstV = nextVariants[0];
+          return {
+            ...p,
+            variants: nextVariants,
+            location_summary: firstV
+              ? `${firstV.warehouse_code} · ${firstV.floor || 'P1'} · Rua ${firstV.aisle || 'A'}`
+              : p.location_summary,
+          };
+        })
+      );
+    }
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updated.id)) {
       helenboxApi
-        .updateWarehouse(updated.id, { name: updated.name, address: updated.address })
-        .catch(() => {});
+        .updateWarehouse(updated.id, {
+          code: updated.code,
+          name: updated.name,
+          address: updated.address,
+        })
+        .then((saved) => {
+          setWarehouses((prev) => prev.map((w) => (w.id === saved.id ? saved : w)));
+          setCurrentWarehouse((prev) => (prev.id === saved.id ? saved : prev));
+        })
+        .catch((err) => reportDbSyncError('Editar galpão', err));
     }
   };
 
   const deleteWarehouse = (warehouseId: string) => {
+    const targetWh = warehouses.find((w) => w.id === warehouseId);
     setWarehouses((prev) => {
       const remaining = prev.filter((w) => w.id !== warehouseId);
       if (currentWarehouse.id === warehouseId && remaining.length > 0) {
@@ -476,6 +526,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       return remaining;
     });
+    if (targetWh) {
+      setStorageFloors((prev) => prev.filter((f) => f.warehouse_code !== targetWh.code));
+      setStorageAisles((prev) => prev.filter((a) => a.warehouse_code !== targetWh.code));
+    }
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(warehouseId)) {
+      helenboxApi
+        .deleteWarehouse(warehouseId)
+        .catch((err) => reportDbSyncError('Excluir galpão', err));
+    }
   };
 
   const addStorageFloor = (f: Omit<StorageFloor, 'id'> | StorageFloor) => {
@@ -493,7 +552,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         .then((created) => {
           setStorageFloors((prev) => prev.map((item) => (item.id === id ? created : item)));
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Criar andar', err));
     }
   };
 
@@ -537,7 +596,10 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           name: updated.name,
           description: updated.description ?? null,
         })
-        .catch(() => {});
+        .then((saved) => {
+          setStorageFloors((prev) => prev.map((f) => (f.id === saved.id ? saved : f)));
+        })
+        .catch((err) => reportDbSyncError('Editar andar', err));
     }
   };
 
@@ -550,7 +612,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
     }
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(floorId)) {
-      helenboxApi.deleteFloor(floorId).catch(() => {});
+      helenboxApi
+        .deleteFloor(floorId)
+        .catch((err) => reportDbSyncError('Excluir andar', err));
     }
   };
 
@@ -570,16 +634,52 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         .then((created) => {
           setStorageAisles((prev) => prev.map((item) => (item.id === id ? created : item)));
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Criar rua', err));
     }
   };
 
   const updateStorageAisle = (updated: StorageAisle) => {
+    const prevAisle = storageAisles.find((a) => a.id === updated.id);
     setStorageAisles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    if (prevAisle && prevAisle.code !== updated.code) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          const hasMatch = p.variants.some(
+            (v) =>
+              v.warehouse_code === prevAisle.warehouse_code &&
+              (v.floor || 'P1') === (prevAisle.floor_code || 'P1') &&
+              (v.aisle || 'A') === prevAisle.code
+          );
+          if (!hasMatch) return p;
+          const nextVariants = p.variants.map((v) =>
+            v.warehouse_code === prevAisle.warehouse_code &&
+            (v.floor || 'P1') === (prevAisle.floor_code || 'P1') &&
+            (v.aisle || 'A') === prevAisle.code
+              ? { ...v, aisle: updated.code }
+              : v
+          );
+          const firstV = nextVariants[0];
+          return {
+            ...p,
+            variants: nextVariants,
+            location_summary: firstV
+              ? `${firstV.warehouse_code} · ${firstV.floor || 'P1'} · Rua ${firstV.aisle || 'A'}`
+              : p.location_summary,
+          };
+        })
+      );
+    }
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updated.id)) {
       helenboxApi
-        .updateAisle(updated.id, { name: updated.name, description: updated.description })
-        .catch(() => {});
+        .updateAisle(updated.id, {
+          code: updated.code,
+          name: updated.name,
+          description: updated.description ?? null,
+        })
+        .then((saved) => {
+          setStorageAisles((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+        })
+        .catch((err) => reportDbSyncError('Editar rua', err));
     }
   };
 
@@ -592,7 +692,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
     }
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(aisleId)) {
-      helenboxApi.deleteAisle(aisleId).catch(() => {});
+      helenboxApi
+        .deleteAisle(aisleId)
+        .catch((err) => reportDbSyncError('Excluir rua', err));
     }
   };
 
@@ -723,7 +825,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         .then((created) => {
           setProducts((prev) => prev.map((p) => (p.id === productToSave.id ? created : p)));
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Cadastrar produto', err));
     }
 
     const candidateSkus = new Set(
@@ -853,9 +955,10 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           box_barcodes: boxCodes,
           apply_barcodes_to_all: normalizedProd.variants.length > 1,
         })
-        .catch((err) => {
-          console.error('Erro ao salvar produto no banco:', err);
-        });
+        .then((saved) => {
+          setProducts((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+        })
+        .catch((err) => reportDbSyncError('Editar produto', err));
     }
 
     setLogs((prev) => [
@@ -945,7 +1048,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           kind: isBox ? 'BOX' : 'UNIT',
           multiplier: isBox ? boxQty : 1,
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Vincular EAN', err));
     }
 
     setLogs((prev) => [
@@ -975,7 +1078,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     writeProductsDelta(delta);
 
     if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(productId)) {
-      helenboxApi.deleteProduct(productId).catch(() => {});
+      helenboxApi
+        .deleteProduct(productId)
+        .catch((err) => reportDbSyncError('Excluir produto', err));
     }
 
     if (target) {
@@ -1013,6 +1118,11 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           : p
       );
     });
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(productId) && isUuidLike(variantId)) {
+      helenboxApi
+        .deleteProductVariant(productId, variantId)
+        .catch((err) => reportDbSyncError('Excluir variação', err));
+    }
   };
 
   const relocateProductVariant = (
@@ -1065,7 +1175,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           floorCode: targetFloor,
           aisleCode: target.aisle,
         })
-        .catch(() => {});
+        .catch((err) => reportDbSyncError('Realocar carga', err));
     }
   };
 
@@ -1930,7 +2040,52 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     closeDetailModal,
   };
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      {syncErrorBanner && (
+        <div
+          role="alert"
+          style={{
+            position: 'fixed',
+            bottom: '20px',
+            right: '20px',
+            left: 'auto',
+            maxWidth: '420px',
+            zIndex: 12000,
+            background: '#111827',
+            color: '#FFFFFF',
+            padding: '12px 16px',
+            borderRadius: '12px',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.28)',
+            fontSize: '12.5px',
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <span>{syncErrorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setSyncErrorBanner(null)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: '#9CA3AF',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: 700,
+              padding: '2px 4px',
+            }}
+          >
+            OK
+          </button>
+        </div>
+      )}
+    </AppContext.Provider>
+  );
 };
 
 export const useApp = (): AppContextValue => {

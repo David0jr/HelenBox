@@ -23,7 +23,7 @@ export interface IWarehouseRepository {
   listFloors(warehouseCode?: string): Promise<StorageFloorEntity[]>;
   listAisles(warehouseCode?: string, floorCode?: string): Promise<StorageAisleEntity[]>;
   createWarehouse(input: Omit<WarehouseEntity, 'id' | 'created_at'>): Promise<WarehouseEntity>;
-  updateWarehouse(id: string, input: Partial<Pick<WarehouseEntity, 'name' | 'address' | 'active'>>): Promise<WarehouseEntity>;
+  updateWarehouse(id: string, input: Partial<Pick<WarehouseEntity, 'code' | 'name' | 'address' | 'active'>>): Promise<WarehouseEntity>;
   deleteWarehouse(id: string): Promise<void>;
   createFloor(input: Omit<StorageFloorEntity, 'id'>): Promise<StorageFloorEntity>;
   updateFloor(
@@ -32,7 +32,7 @@ export interface IWarehouseRepository {
   ): Promise<StorageFloorEntity>;
   deleteFloor(id: string): Promise<void>;
   createAisle(input: Omit<StorageAisleEntity, 'id'>): Promise<StorageAisleEntity>;
-  updateAisle(id: string, input: Partial<Pick<StorageAisleEntity, 'name' | 'description'>>): Promise<StorageAisleEntity>;
+  updateAisle(id: string, input: Partial<Pick<StorageAisleEntity, 'code' | 'name' | 'description'>>): Promise<StorageAisleEntity>;
   deleteAisle(id: string): Promise<void>;
 }
 

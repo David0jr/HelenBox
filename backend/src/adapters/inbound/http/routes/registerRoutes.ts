@@ -62,11 +62,18 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const body = z
       .object({
+        code: z.string().min(1).max(20).optional(),
         name: z.string().min(1).max(120).optional(),
         address: z.string().optional(),
       })
       .parse(req.body);
     return deps.warehouseUseCases.updateWarehouse(req.actor, id, body);
+  });
+
+  app.delete('/api/warehouses/:id', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    await deps.warehouseUseCases.deleteWarehouse(req.actor, id);
+    return reply.code(204).send();
   });
 
   app.post('/api/warehouses/floors', { preHandler: requireAuth }, async (req, reply) => {
@@ -117,7 +124,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
   app.patch('/api/warehouses/aisles/:id', { preHandler: requireAuth }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const body = z
-      .object({ name: z.string().optional(), description: z.string().optional() })
+      .object({
+        code: z.string().min(1).max(20).optional(),
+        name: z.string().min(1).max(80).optional(),
+        description: z.string().nullable().optional(),
+      })
       .parse(req.body);
     return deps.warehouseUseCases.updateAisle(req.actor, id, body);
   });
@@ -263,6 +274,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
   app.delete('/api/products/:id', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     await deps.productUseCases.deleteProduct(req.actor, id);
+    return reply.code(204).send();
+  });
+
+  app.delete('/api/products/:id/variants/:variantId', { preHandler: requireAuth }, async (req, reply) => {
+    const { id, variantId } = z
+      .object({ id: z.string().uuid(), variantId: z.string().uuid() })
+      .parse(req.params);
+    await deps.productUseCases.deleteProductVariant(req.actor, id, variantId);
     return reply.code(204).send();
   });
 

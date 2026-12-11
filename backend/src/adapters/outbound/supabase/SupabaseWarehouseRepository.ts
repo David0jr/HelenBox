@@ -51,15 +51,34 @@ export class SupabaseWarehouseRepository implements IWarehouseRepository {
 
   async updateWarehouse(
     id: string,
-    input: Partial<Pick<WarehouseEntity, 'name' | 'address' | 'active'>>
+    input: Partial<Pick<WarehouseEntity, 'code' | 'name' | 'address' | 'active'>>
   ): Promise<WarehouseEntity> {
+    const { data: existing } = await this.db
+      .from('warehouses')
+      .select('code')
+      .eq('id', id)
+      .maybeSingle();
+    if (!existing) throw new NotFoundError('Galpão não encontrado.');
+
+    const prevCode = String(existing.code);
     const { data, error } = await this.db
       .from('warehouses')
       .update(input)
       .eq('id', id)
       .select()
       .single();
-    if (error || !data) throw new NotFoundError('Galpão não encontrado.');
+    if (error || !data) {
+      if (error?.code === '23505') throw new ConflictError(`Já existe um galpão com a sigla ${input.code}.`);
+      throw new DomainError(error?.message || 'Erro ao atualizar galpão.', 'DB_ERROR', 500);
+    }
+
+    if (input.code && input.code !== prevCode) {
+      await this.db
+        .from('product_variants')
+        .update({ warehouse_code: input.code })
+        .eq('warehouse_code', prevCode);
+    }
+
     return data as WarehouseEntity;
   }
 
@@ -142,15 +161,41 @@ export class SupabaseWarehouseRepository implements IWarehouseRepository {
 
   async updateAisle(
     id: string,
-    input: Partial<Pick<StorageAisleEntity, 'name' | 'description'>>
+    input: Partial<Pick<StorageAisleEntity, 'code' | 'name' | 'description'>>
   ): Promise<StorageAisleEntity> {
+    const { data: existing } = await this.db
+      .from('storage_aisles')
+      .select('warehouse_code, floor_code, code')
+      .eq('id', id)
+      .maybeSingle();
+    if (!existing) throw new NotFoundError('Rua não encontrada.');
+
+    const prevCode = String(existing.code);
+    const whCode = String(existing.warehouse_code);
+    const flCode = String(existing.floor_code);
+
     const { data, error } = await this.db
       .from('storage_aisles')
       .update(input)
       .eq('id', id)
       .select()
       .single();
-    if (error || !data) throw new NotFoundError('Rua não encontrada.');
+    if (error || !data) {
+      if (error?.code === '23505') {
+        throw new ConflictError(`Já existe a Rua ${input.code} neste andar.`);
+      }
+      throw new DomainError(error?.message || 'Erro ao atualizar rua.', 'DB_ERROR', 500);
+    }
+
+    if (input.code && input.code !== prevCode) {
+      await this.db
+        .from('product_variants')
+        .update({ aisle_code: input.code })
+        .eq('warehouse_code', whCode)
+        .eq('floor_code', flCode)
+        .eq('aisle_code', prevCode);
+    }
+
     return data as StorageAisleEntity;
   }
 

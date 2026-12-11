@@ -161,11 +161,14 @@ export const helenboxApi = {
   createWarehouse: (input: { code: string; name: string; address?: string }) =>
     apiRequest<Warehouse>('/api/warehouses', { method: 'POST', body: JSON.stringify(input) }),
 
-  updateWarehouse: (id: string, input: { name?: string; address?: string }) =>
+  updateWarehouse: (id: string, input: { code?: string; name?: string; address?: string }) =>
     apiRequest<Warehouse>(`/api/warehouses/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }),
+
+  deleteWarehouse: (id: string) =>
+    apiRequest<void>(`/api/warehouses/${id}`, { method: 'DELETE' }),
 
   createFloor: (input: { warehouse_code: string; code: string; name: string; description?: string }) =>
     apiRequest<StorageFloor>('/api/warehouses/floors', { method: 'POST', body: JSON.stringify(input) }),
@@ -187,7 +190,7 @@ export const helenboxApi = {
     description?: string;
   }) => apiRequest<StorageAisle>('/api/warehouses/aisles', { method: 'POST', body: JSON.stringify(input) }),
 
-  updateAisle: (id: string, input: { name?: string; description?: string }) =>
+  updateAisle: (id: string, input: { code?: string; name?: string; description?: string | null }) =>
     apiRequest<StorageAisle>(`/api/warehouses/aisles/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
@@ -339,6 +342,9 @@ export const helenboxApi = {
 
   deleteProduct: (productId: string) =>
     apiRequest<void>(`/api/products/${productId}`, { method: 'DELETE' }),
+
+  deleteProductVariant: (productId: string, variantId: string) =>
+    apiRequest<void>(`/api/products/${productId}/variants/${variantId}`, { method: 'DELETE' }),
 
   relocateVariant: (input: {
     variantId: string;

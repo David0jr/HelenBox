@@ -63,10 +63,11 @@ export class WarehouseUseCases {
   async updateWarehouse(
     actor: AuthActor,
     warehouseId: string,
-    input: { name?: string; address?: string }
+    input: { code?: string; name?: string; address?: string }
   ): Promise<WarehouseEntity> {
     if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem editar galpões.');
     const updated = await this.warehouseRepo.updateWarehouse(warehouseId, {
+      ...(input.code !== undefined ? { code: input.code.trim().toUpperCase() } : {}),
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
       ...(input.address !== undefined ? { address: input.address.trim() } : {}),
     });
@@ -80,6 +81,18 @@ export class WarehouseUseCases {
       details: `Atualizou galpão ${updated.name} (${updated.code})`,
     });
     return updated;
+  }
+
+  async deleteWarehouse(actor: AuthActor, warehouseId: string): Promise<void> {
+    if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem excluir galpões.');
+    await this.warehouseRepo.deleteWarehouse(warehouseId);
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      target_id: warehouseId,
+      details: 'Excluiu galpão do mapa',
+    });
   }
 
   async createFloor(
@@ -129,8 +142,15 @@ export class WarehouseUseCases {
   }
 
   async deleteFloor(actor: AuthActor, floorId: string): Promise<void> {
-    if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem excluir pisos.');
+    if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem excluir andares.');
     await this.warehouseRepo.deleteFloor(floorId);
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      target_id: floorId,
+      details: 'Excluiu andar do galpão',
+    });
   }
 
   async createAisle(
@@ -161,14 +181,35 @@ export class WarehouseUseCases {
   async updateAisle(
     actor: AuthActor,
     aisleId: string,
-    input: { name?: string; description?: string }
+    input: { code?: string; name?: string; description?: string | null }
   ): Promise<StorageAisleEntity> {
     if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem editar ruas.');
-    return this.warehouseRepo.updateAisle(aisleId, input);
+    const updated = await this.warehouseRepo.updateAisle(aisleId, {
+      ...(input.code !== undefined ? { code: input.code.trim().toUpperCase() } : {}),
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+    });
+
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      location: `${updated.warehouse_code} · ${updated.floor_code} · ${updated.name}`,
+      target_id: updated.id,
+      details: `Atualizou rua ${updated.name} (${updated.code}) em ${updated.warehouse_code} · ${updated.floor_code}`,
+    });
+    return updated;
   }
 
   async deleteAisle(actor: AuthActor, aisleId: string): Promise<void> {
     if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem excluir ruas.');
     await this.warehouseRepo.deleteAisle(aisleId);
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      target_id: aisleId,
+      details: 'Excluiu rua do galpão',
+    });
   }
 }
