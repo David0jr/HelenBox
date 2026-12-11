@@ -381,16 +381,30 @@ export class SupabaseProductRepository implements IProductRepository {
   }
 
   async getDashboardSummary() {
-    const [{ count: totalProducts }, { data: varStats }] = await Promise.all([
+    const [{ count: totalProducts }, { count: totalVariantsCount }] = await Promise.all([
       this.db.from('products').select('id', { count: 'exact', head: true }),
-      this.db.from('product_variants').select('stock_units, boxes_count'),
+      this.db.from('product_variants').select('id', { count: 'exact', head: true }),
     ]);
 
-    const rows = varStats || [];
-    const totalVariants = rows.length;
-    const totalBoxes = rows.reduce((acc, r) => acc + Number(r.boxes_count || 0), 0);
-    const totalUnits = rows.reduce((acc, r) => acc + Number(r.stock_units || 0), 0);
-    const lowStockCount = rows.filter((r) => Number(r.stock_units || 0) <= 6).length;
+    const totalVariants = totalVariantsCount || 0;
+    const PAGE_SIZE = 1000;
+    let totalBoxes = 0;
+    let totalUnits = 0;
+    let lowStockCount = 0;
+
+    for (let from = 0; from < totalVariants; from += PAGE_SIZE) {
+      const { data: chunk } = await this.db
+        .from('product_variants')
+        .select('stock_units, boxes_count')
+        .range(from, from + PAGE_SIZE - 1);
+
+      for (const r of chunk || []) {
+        const units = Number(r.stock_units || 0);
+        totalBoxes += Number(r.boxes_count || 0);
+        totalUnits += units;
+        if (units <= 6) lowStockCount += 1;
+      }
+    }
 
     return {
       totalProducts: totalProducts || 0,
