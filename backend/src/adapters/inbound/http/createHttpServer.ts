@@ -18,7 +18,10 @@ export async function createHttpServer(deps: RouteDependencies) {
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+      const isLocalDevOrigin =
+        process.env.NODE_ENV !== 'production' &&
+        Boolean(origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin));
+      if (!origin || isLocalDevOrigin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
         cb(null, true);
         return;
       }
