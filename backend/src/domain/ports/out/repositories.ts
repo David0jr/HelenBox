@@ -26,6 +26,10 @@ export interface IWarehouseRepository {
   updateWarehouse(id: string, input: Partial<Pick<WarehouseEntity, 'name' | 'address' | 'active'>>): Promise<WarehouseEntity>;
   deleteWarehouse(id: string): Promise<void>;
   createFloor(input: Omit<StorageFloorEntity, 'id'>): Promise<StorageFloorEntity>;
+  updateFloor(
+    id: string,
+    input: Partial<Pick<StorageFloorEntity, 'code' | 'name' | 'description'>>
+  ): Promise<StorageFloorEntity>;
   deleteFloor(id: string): Promise<void>;
   createAisle(input: Omit<StorageAisleEntity, 'id'>): Promise<StorageAisleEntity>;
   updateAisle(id: string, input: Partial<Pick<StorageAisleEntity, 'name' | 'description'>>): Promise<StorageAisleEntity>;

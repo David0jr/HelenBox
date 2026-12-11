@@ -161,8 +161,20 @@ export const helenboxApi = {
   createWarehouse: (input: { code: string; name: string; address?: string }) =>
     apiRequest<Warehouse>('/api/warehouses', { method: 'POST', body: JSON.stringify(input) }),
 
+  updateWarehouse: (id: string, input: { name?: string; address?: string }) =>
+    apiRequest<Warehouse>(`/api/warehouses/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+
   createFloor: (input: { warehouse_code: string; code: string; name: string; description?: string }) =>
     apiRequest<StorageFloor>('/api/warehouses/floors', { method: 'POST', body: JSON.stringify(input) }),
+
+  updateFloor: (id: string, input: { code?: string; name?: string; description?: string | null }) =>
+    apiRequest<StorageFloor>(`/api/warehouses/floors/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
 
   deleteFloor: (id: string) =>
     apiRequest<void>(`/api/warehouses/floors/${id}`, { method: 'DELETE' }),

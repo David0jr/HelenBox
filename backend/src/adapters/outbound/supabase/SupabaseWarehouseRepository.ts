@@ -75,9 +75,48 @@ export class SupabaseWarehouseRepository implements IWarehouseRepository {
       .select()
       .single();
     if (error) {
-      if (error.code === '23505') throw new ConflictError(`Piso ${input.code} já existe em ${input.warehouse_code}.`);
+      if (error.code === '23505') throw new ConflictError(`Andar ${input.code} já existe em ${input.warehouse_code}.`);
       throw new DomainError(error.message, 'DB_ERROR', 500);
     }
+    return data as StorageFloorEntity;
+  }
+
+  async updateFloor(
+    id: string,
+    input: Partial<Pick<StorageFloorEntity, 'code' | 'name' | 'description'>>
+  ): Promise<StorageFloorEntity> {
+    const { data: existing, error: fetchErr } = await this.db
+      .from('storage_floors')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (fetchErr || !existing) throw new NotFoundError('Andar não encontrado.');
+
+    const prevCode = String(existing.code);
+    const whCode = String(existing.warehouse_code);
+
+    const { data, error } = await this.db
+      .from('storage_floors')
+      .update(input)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error || !data) {
+      if (error?.code === '23505') {
+        throw new ConflictError(`Já existe um andar com o código ${input.code} em ${whCode}.`);
+      }
+      throw new DomainError(error?.message || 'Erro ao atualizar andar.', 'DB_ERROR', 500);
+    }
+
+    // Se a sigla/código do andar mudou, atualiza também product_variants para não perder o vínculo dos produtos
+    if (input.code && input.code !== prevCode) {
+      await this.db
+        .from('product_variants')
+        .update({ floor_code: input.code })
+        .eq('warehouse_code', whCode)
+        .eq('floor_code', prevCode);
+    }
+
     return data as StorageFloorEntity;
   }
 

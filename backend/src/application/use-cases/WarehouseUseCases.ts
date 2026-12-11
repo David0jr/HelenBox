@@ -60,6 +60,28 @@ export class WarehouseUseCases {
     return created;
   }
 
+  async updateWarehouse(
+    actor: AuthActor,
+    warehouseId: string,
+    input: { name?: string; address?: string }
+  ): Promise<WarehouseEntity> {
+    if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem editar galpões.');
+    const updated = await this.warehouseRepo.updateWarehouse(warehouseId, {
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.address !== undefined ? { address: input.address.trim() } : {}),
+    });
+
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      location: updated.code,
+      target_id: updated.id,
+      details: `Atualizou galpão ${updated.name} (${updated.code})`,
+    });
+    return updated;
+  }
+
   async createFloor(
     actor: AuthActor,
     input: { warehouse_code: string; code: string; name: string; description?: string }
@@ -81,6 +103,29 @@ export class WarehouseUseCases {
       details: `Adicionou ${floor.name} (${floor.code}) em ${floor.warehouse_code}`,
     });
     return floor;
+  }
+
+  async updateFloor(
+    actor: AuthActor,
+    floorId: string,
+    input: { code?: string; name?: string; description?: string | null }
+  ): Promise<StorageFloorEntity> {
+    if (actor.role !== 'ADMIN') throw new ForbiddenError('Apenas administradores podem editar andares.');
+    const updated = await this.warehouseRepo.updateFloor(floorId, {
+      ...(input.code !== undefined ? { code: input.code.trim().toUpperCase() } : {}),
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+    });
+
+    await this.auditRepo.create({
+      user_id: actor.id,
+      user_name: actor.name,
+      action_type: 'WAREHOUSE_CHANGE',
+      location: `${updated.warehouse_code} · ${updated.code}`,
+      target_id: updated.id,
+      details: `Renomeou andar para ${updated.name} (${updated.code}) em ${updated.warehouse_code}`,
+    });
+    return updated;
   }
 
   async deleteFloor(actor: AuthActor, floorId: string): Promise<void> {

@@ -290,20 +290,20 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
     setOpenMenu(null);
     setFloorModal({
       mode: 'create',
-      code: `P${nextNum}`,
-      name: `Piso ${nextNum}`,
+      code: `${nextNum}A`,
+      name: `${nextNum}º Andar`,
       description: '',
     });
   };
 
-  const openEditFloor = () => {
+  const openEditFloor = (targetFloor = activeFloor) => {
     setOpenMenu(null);
     setFloorModal({
       mode: 'edit',
-      id: activeFloor.id,
-      code: activeFloor.code,
-      name: activeFloor.name,
-      description: activeFloor.description || '',
+      id: targetFloor.id,
+      code: targetFloor.code,
+      name: targetFloor.name,
+      description: targetFloor.description || '',
     });
   };
 
@@ -1132,57 +1132,92 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             const active = fl.code === activeFloor.code;
             const count = aisleCountByFloor.get(fl.code) || 0;
             return (
-              <button
+              <div
                 key={fl.id}
-                type="button"
-                onClick={() => {
-                  setSelectedFloorCode(fl.code);
-                  setMobileViewingAisle(false);
-                  setOpenMenu(null);
-                }}
                 style={{
                   position: 'relative',
-                  padding: '10px 2px 12px',
-                  border: 'none',
-                  borderBottom: active ? '2px solid var(--helen-black)' : '2px solid transparent',
-                  background: 'transparent',
-                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  fontSize: '13.5px',
-                  fontWeight: active ? 700 : 500,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '7px',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
+                  gap: '4px',
+                  borderBottom: active ? '2px solid var(--helen-black)' : '2px solid transparent',
                   flexShrink: 0,
-                  transition: 'color var(--transition-fast)',
                 }}
               >
-                <span>{fl.name}</span>
-                {!isMobile && (
-                  <span
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFloorCode(fl.code);
+                    setMobileViewingAisle(false);
+                    setOpenMenu(null);
+                  }}
+                  style={{
+                    padding: '10px 2px 12px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    fontSize: '13.5px',
+                    fontWeight: active ? 700 : 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    transition: 'color var(--transition-fast)',
+                  }}
+                >
+                  <span>{fl.name}</span>
+                  {!isMobile && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        padding: '2px 7px',
+                        borderRadius: '9999px',
+                        background: 'var(--bg-surface-hover)',
+                        border: '1px solid var(--border-light)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {count} {count === 1 ? 'rua' : 'ruas'}
+                    </span>
+                  )}
+                </button>
+
+                {active && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEditFloor(fl);
+                    }}
+                    title={`Renomear ${fl.name}`}
+                    aria-label={`Renomear ${fl.name}`}
                     style={{
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      padding: '2px 7px',
-                      borderRadius: '9999px',
-                      background: 'var(--bg-surface-hover)',
-                      border: '1px solid var(--border-light)',
+                      width: '24px',
+                      height: '24px',
+                      marginBottom: '2px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: 'transparent',
                       color: 'var(--text-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
                     }}
                   >
-                    {count} {count === 1 ? 'rua' : 'ruas'}
-                  </span>
+                    <Edit2 size={12.5} />
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
 
           <button
             type="button"
             onClick={openCreateFloor}
-            title="Adicionar novo piso / andar"
-            aria-label="Adicionar novo piso"
+            title="Adicionar novo andar"
+            aria-label="Adicionar novo andar"
             style={{
               width: '28px',
               height: '28px',
@@ -1244,7 +1279,7 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             >
               <button
                 type="button"
-                onClick={openEditFloor}
+                onClick={() => openEditFloor(activeFloor)}
                 style={{
                   width: '100%',
                   padding: '8px 10px',
@@ -1647,24 +1682,48 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
-                  {floorModal.mode === 'create' ? 'Novo Piso / Andar' : 'Editar Piso'}
+                  {floorModal.mode === 'create' ? 'Novo Andar / Piso' : 'Editar Andar / Piso'}
                 </h3>
                 <button type="button" className="hb-icon-btn" onClick={() => setFloorModal(null)} style={{ width: '32px', height: '32px' }}>
                   <X size={15} />
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: '10px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                    Código
+                    Nome do Andar / Piso
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={floorModal.name}
+                    onChange={(e) => setFloorModal({ ...floorModal, name: e.target.value })}
+                    placeholder="Ex: 4º Andar, 5º Andar, 7º Andar, Térreo"
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-light)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: isMobile ? '16px' : '13px',
+                      outline: 'none',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+                    Sigla
                   </label>
                   <input
                     type="text"
                     required
                     value={floorModal.code}
                     onChange={(e) => setFloorModal({ ...floorModal, code: e.target.value.toUpperCase() })}
-                    placeholder="P4"
+                    placeholder="4A"
                     style={{
                       width: '100%',
                       height: '42px',
@@ -1675,29 +1734,6 @@ export const WarehouseMapPage: React.FC<WarehouseMapPageProps> = ({
                       color: 'var(--text-primary)',
                       fontSize: isMobile ? '16px' : '13px',
                       fontWeight: 600,
-                      outline: 'none',
-                    }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                    Nome do Piso
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={floorModal.name}
-                    onChange={(e) => setFloorModal({ ...floorModal, name: e.target.value })}
-                    placeholder="Ex: Piso 4"
-                    style={{
-                      width: '100%',
-                      height: '42px',
-                      padding: '0 12px',
-                      borderRadius: '10px',
-                      border: '1px solid var(--border-light)',
-                      background: 'var(--bg-input)',
-                      color: 'var(--text-primary)',
-                      fontSize: isMobile ? '16px' : '13px',
                       outline: 'none',
                     }}
                   />

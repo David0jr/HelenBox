@@ -461,6 +461,11 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (currentWarehouse.id === updated.id) {
       setCurrentWarehouse(updated);
     }
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updated.id)) {
+      helenboxApi
+        .updateWarehouse(updated.id, { name: updated.name, address: updated.address })
+        .catch(() => {});
+    }
   };
 
   const deleteWarehouse = (warehouseId: string) => {
@@ -503,6 +508,36 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             : a
         )
       );
+      setProducts((prev) =>
+        prev.map((p) => {
+          const hasMatch = p.variants.some(
+            (v) => v.warehouse_code === prevFloor.warehouse_code && (v.floor || 'P1') === prevFloor.code
+          );
+          if (!hasMatch) return p;
+          const nextVariants = p.variants.map((v) =>
+            v.warehouse_code === prevFloor.warehouse_code && (v.floor || 'P1') === prevFloor.code
+              ? { ...v, floor: updated.code }
+              : v
+          );
+          const firstV = nextVariants[0];
+          return {
+            ...p,
+            variants: nextVariants,
+            location_summary: firstV
+              ? `${firstV.warehouse_code} · ${firstV.floor || 'P1'} · Rua ${firstV.aisle || 'A'}`
+              : p.location_summary,
+          };
+        })
+      );
+    }
+    if (isBackendApiEnabled() && backendConnectedRef.current && isUuidLike(updated.id)) {
+      helenboxApi
+        .updateFloor(updated.id, {
+          code: updated.code,
+          name: updated.name,
+          description: updated.description ?? null,
+        })
+        .catch(() => {});
     }
   };
 

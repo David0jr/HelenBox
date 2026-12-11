@@ -58,6 +58,17 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
     return reply.code(201).send(created);
   });
 
+  app.patch('/api/warehouses/:id', { preHandler: requireAuth }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z
+      .object({
+        name: z.string().min(1).max(120).optional(),
+        address: z.string().optional(),
+      })
+      .parse(req.body);
+    return deps.warehouseUseCases.updateWarehouse(req.actor, id, body);
+  });
+
   app.post('/api/warehouses/floors', { preHandler: requireAuth }, async (req, reply) => {
     const body = z
       .object({
@@ -69,6 +80,18 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
       .parse(req.body);
     const created = await deps.warehouseUseCases.createFloor(req.actor, body);
     return reply.code(201).send(created);
+  });
+
+  app.patch('/api/warehouses/floors/:id', { preHandler: requireAuth }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z
+      .object({
+        code: z.string().min(1).max(20).optional(),
+        name: z.string().min(1).max(80).optional(),
+        description: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+    return deps.warehouseUseCases.updateFloor(req.actor, id, body);
   });
 
   app.delete('/api/warehouses/floors/:id', { preHandler: requireAuth }, async (req, reply) => {
