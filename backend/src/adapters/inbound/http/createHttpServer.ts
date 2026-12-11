@@ -27,6 +27,8 @@ export async function createHttpServer(deps: RouteDependencies) {
       }
       cb(null, false);
     },
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true,
   });
 
